@@ -277,6 +277,13 @@ object PhoneShareServer {
                 val repo = Repository.get(context)
                 when {
                     path == "/pair" -> {
+                        val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456
+                        val remoteCode = query["remoteCode"] ?: ""
+                        val pcName = query["pcName"]?.takeIf { !it.isBlank() } ?: "Wave PC"
+                        val clientIp = socket.inetAddress?.hostAddress?.removePrefix("::ffff:")?.substringBefore('%') ?: ""
+                        if (!remoteCode.isBlank() && !clientIp.isBlank()) {
+                            PcRemoteClient.attachFromPc(clientIp, pcPort, remoteCode, pcName)
+                        }
                         val (songCount, plCount) = runBlocking {
                             repo.allSongs().size to repo.allPlaylists().size
                         }
