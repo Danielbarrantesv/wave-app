@@ -299,12 +299,14 @@ object PcRemoteClient {
         enqueueCommand(mapOf("cmd" to "seek", "positionMs" to posMs))
     }
 
-    fun sendVolume(vol: Float) {
+    fun sendVolume(vol: Float, force: Boolean = false) {
         if (!isRoutingActive()) return
+        val clamped = vol.coerceIn(0f, 1f)
         val now = System.currentTimeMillis()
-        if (now - lastVolumeSentMs < 150) return
+        if (!force && now - lastVolumeSentMs < 120) return
         lastVolumeSentMs = now
-        enqueueCommand(mapOf("cmd" to "volume", "volume" to vol))
+        _state.value = _state.value.copy(volume = clamped)
+        enqueueCommand(mapOf("cmd" to "volume", "volume" to clamped))
     }
 
     fun playPhoneQueue(songs: List<Song>, startIndex: Int, phoneHost: String, phonePort: Int, phoneCode: String) {

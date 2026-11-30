@@ -14,6 +14,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
+import com.mp3tify.remote.PcRemoteClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -291,6 +293,16 @@ class MainActivity : ComponentActivity() {
         return b.build()
     }
     override fun onUserLeaveHint() { super.onUserLeaveHint(); val m = PlaybackController.barMeta.value; if (m.isPlaying && m.currentSong != null) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(this)) FloatingMiniPlayer.show(applicationContext) else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) try { enterPictureInPictureMode(buildPipParams(true, true)) } catch (_: Exception) {} } }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (PcRemoteClient.isRoutingActive() && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 0.06f else -0.06f
+            val next = (PcRemoteClient.state.value.volume + delta).coerceIn(0f, 1f)
+            PcRemoteClient.sendVolume(next, force = true)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onDestroy() { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) try { unregisterReceiver(pipReceiver) } catch (_: Exception) {}; super.onDestroy() }
     override fun onResume() {
         super.onResume()

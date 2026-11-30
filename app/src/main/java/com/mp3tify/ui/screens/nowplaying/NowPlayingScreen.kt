@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mp3tify.data.repository.Repository
 import com.mp3tify.playback.PlaybackController
+import com.mp3tify.remote.PcRemoteClient
 import com.mp3tify.ui.components.AlbumArtCache
 import com.mp3tify.ui.components.formatDuration
 import com.mp3tify.ui.t
@@ -105,6 +106,9 @@ fun NowPlayingScreen(
 ) {
     val context = LocalContext.current
     val state by PlaybackController.state.collectAsState()
+    val remoteState by PcRemoteClient.state.collectAsState()
+    val remoteActive = remoteState.connected && remoteState.active
+    var localRemoteVol by remember { mutableStateOf<Float?>(null) }
     val scope = rememberCoroutineScope()
     val current = state.playlist.getOrNull(state.currentWindow)
 
@@ -396,17 +400,28 @@ fun NowPlayingScreen(
                         modifier = Modifier.size(22.dp)
                     )
                     Slider(
-                        value = volumeValue,
+                        value = if (remoteActive) (localRemoteVol ?: remoteState.volume).coerceIn(0f, 1f) else volumeValue,
                         onValueChange = { v ->
-                            volumeValue = v
-                            try {
-                                audioManager?.setStreamVolume(
-                                    AudioManager.STREAM_MUSIC,
-                                    (v * maxVolume).toInt().coerceIn(0, maxVolume.toInt()),
-                                    0
-                                )
-                            } catch (e: Exception) {
-                                e.printStackTrace()
+                            if (remoteActive) {
+                                localRemoteVol = v
+                                PcRemoteClient.sendVolume(v, force = false)
+                            } else {
+                                volumeValue = v
+                                try {
+                                    audioManager?.setStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        (v * maxVolume).toInt().coerceIn(0, maxVolume.toInt()),
+                                        0
+                                    )
+                                } catch (e: Exception) {
+                                    e.printStackTrace()
+                                }
+                            }
+                        },
+                        onValueChangeFinished = {
+                            if (remoteActive) {
+                                localRemoteVol?.let { PcRemoteClient.sendVolume(it, force = true) }
+                                localRemoteVol = null
                             }
                         },
                         modifier = Modifier.weight(1f),
