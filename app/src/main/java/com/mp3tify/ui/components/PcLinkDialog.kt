@@ -198,7 +198,7 @@ fun PcLinkDialog(onDismiss: () -> Unit) {
         dismissButton = {
             if (shareState.active) {
                 TextButton(onClick = {
-                    PhoneShareServer.stop()
+                    PhoneShareServer.disconnectPcAndStop()
                     onDismiss()
                 }) {
                     Text(t("pc_connect_stop"), color = MaterialTheme.colorScheme.error)

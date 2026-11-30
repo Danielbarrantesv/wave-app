@@ -68,6 +68,8 @@ object PlaybackController {
 
     private var pollJob: Job? = null
     private var remoteMirrorJob: Job? = null
+    private var savedLocalQueue: Pair<List<Song>, Int>? = null
+    private var showingPcLibrarySong = false
     private var lastRecordedWindow = -1
     private var volumeBoost = 1.0f
 
@@ -93,29 +95,77 @@ object PlaybackController {
     private var lastErrorWasPermanent: Boolean = false
 
     /** Exposes the shared player to MediaPlaybackService (MediaSession). */
+    fun restoreAfterRemoteDisconnect() {
+        mainScope.launch {
+            val saved = savedLocalQueue
+            savedLocalQueue = null
+            showingPcLibrarySong = false
+            if (saved != null && saved.first.isNotEmpty()) {
+                val safeIdx = saved.second.coerceIn(0, saved.first.size - 1)
+                val s = saved.first[safeIdx]
+                _state.value = _state.value.copy(
+                    playlist = saved.first, currentWindow = safeIdx, isPlaying = false,
+                    hasNext = saved.first.size > 1, hasPrev = saved.first.size > 1
+                )
+                _currentSongId.value = s.id
+                _barMeta.value = PlayerBarMeta(currentSong = s, isPlaying = false, durationMs = s.durationMs)
+            } else {
+                refreshState()
+            }
+        }
+    }
+
     private fun ensureRemoteMirrorStarted() {
         if (remoteMirrorJob != null) return
         remoteMirrorJob = mainScope.launch {
             PcRemoteClient.state.collect { r ->
                 if (r.connected && r.active) {
-                    val curList = _state.value.playlist
-                    val nextList = if (curList.isEmpty() && r.currentSong != null) listOf(r.currentSong) else curList
-                    _state.value = _state.value.copy(
-                        isPlaying = r.isPlaying,
-                        currentWindow = if (r.currentIndex >= 0) r.currentIndex else _state.value.currentWindow,
-                        positionMs = r.positionMs,
-                        durationMs = r.durationMs,
-                        playlist = nextList,
-                        hasNext = r.queueCount > 1 || nextList.size > 1,
-                        hasPrev = r.queueCount > 1 || nextList.size > 1,
-                        shuffle = r.isShuffle,
-                        repeatOne = r.repeatOne
-                    )
-                    _positionMs.value = r.positionMs
-                    val remoteSong = r.currentSong?.let { rs -> nextList.firstOrNull { it.id == kotlin.math.abs(rs.id) } ?: rs }
-                    val shownSong = remoteSong ?: _barMeta.value.currentSong
-                    _barMeta.value = PlayerBarMeta(currentSong = shownSong, isPlaying = r.isPlaying, durationMs = r.durationMs)
-                    if (remoteSong != null) _currentSongId.value = remoteSong.id
+                    val rs = r.currentSong
+                    if (rs != null && r.isPcLibrarySong) {
+                        if (!showingPcLibrarySong && _state.value.playlist.isNotEmpty()) {
+                            savedLocalQueue = _state.value.playlist to _state.value.currentWindow
+                        }
+                        showingPcLibrarySong = true
+                        _state.value = _state.value.copy(
+                            isPlaying = r.isPlaying, currentWindow = 0, positionMs = r.positionMs,
+                            durationMs = r.durationMs, playlist = listOf(rs),
+                            hasNext = r.queueCount > 1, hasPrev = r.queueCount > 1,
+                            shuffle = r.isShuffle, repeatOne = r.repeatOne
+                        )
+                        _positionMs.value = r.positionMs
+                        _barMeta.value = PlayerBarMeta(currentSong = rs, isPlaying = r.isPlaying, durationMs = r.durationMs)
+                        _currentSongId.value = rs.id
+                    } else if (rs != null) {
+                        val absId = kotlin.math.abs(rs.id)
+                        val baseList = if (showingPcLibrarySong) {
+                            val restored = savedLocalQueue?.first ?: emptyList()
+                            savedLocalQueue = null
+                            showingPcLibrarySong = false
+                            restored
+                        } else {
+                            _state.value.playlist
+                        }
+                        val matchedIdx = baseList.indexOfFirst { it.id == absId }
+                        val nextList = if (matchedIdx >= 0) baseList else listOf(rs.copy(id = absId))
+                        val nextWin = if (matchedIdx >= 0) matchedIdx else 0
+                        val shownSong = nextList[nextWin]
+                        _state.value = _state.value.copy(
+                            isPlaying = r.isPlaying, currentWindow = nextWin, positionMs = r.positionMs,
+                            durationMs = r.durationMs, playlist = nextList,
+                            hasNext = r.queueCount > 1 || nextList.size > 1,
+                            hasPrev = r.queueCount > 1 || nextList.size > 1,
+                            shuffle = r.isShuffle, repeatOne = r.repeatOne
+                        )
+                        _positionMs.value = r.positionMs
+                        _barMeta.value = PlayerBarMeta(currentSong = shownSong, isPlaying = r.isPlaying, durationMs = r.durationMs)
+                        _currentSongId.value = shownSong.id
+                    } else {
+                        _state.value = _state.value.copy(
+                            isPlaying = r.isPlaying, positionMs = r.positionMs, durationMs = r.durationMs,
+                            shuffle = r.isShuffle, repeatOne = r.repeatOne
+                        )
+                        _positionMs.value = r.positionMs
+                    }
                 }
             }
         }
@@ -737,7 +787,7 @@ object PlaybackController {
         if (PcRemoteClient.isRoutingActive()) {
             pauseLocalOnly()
             val pl = _state.value.playlist
-            if (PcRemoteClient.state.value.queueCount == 0 && pl.isNotEmpty()) {
+            if (PcRemoteClient.state.value.queueCount == 0 && !showingPcLibrarySong && pl.isNotEmpty()) {
                 setQueue(pl, _state.value.currentWindow.coerceIn(0, pl.size - 1))
             } else {
                 PcRemoteClient.sendPlay()
@@ -857,7 +907,7 @@ object PlaybackController {
     fun skipToNext() {
         if (PcRemoteClient.isRoutingActive()) {
             val pl = _state.value.playlist
-            if (PcRemoteClient.state.value.queueCount == 0 && pl.isNotEmpty()) {
+            if (PcRemoteClient.state.value.queueCount == 0 && !showingPcLibrarySong && pl.isNotEmpty()) {
                 setQueue(pl, (_state.value.currentWindow + 1).mod(pl.size))
             } else {
                 PcRemoteClient.sendNext()
@@ -883,7 +933,7 @@ object PlaybackController {
     fun skipToPrevious() {
         if (PcRemoteClient.isRoutingActive()) {
             val pl = _state.value.playlist
-            if (PcRemoteClient.state.value.queueCount == 0 && pl.isNotEmpty()) {
+            if (PcRemoteClient.state.value.queueCount == 0 && !showingPcLibrarySong && pl.isNotEmpty()) {
                 setQueue(pl, (_state.value.currentWindow - 1).mod(pl.size))
             } else {
                 PcRemoteClient.sendPrev()

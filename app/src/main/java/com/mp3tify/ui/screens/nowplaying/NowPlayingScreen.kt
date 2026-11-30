@@ -108,6 +108,7 @@ fun NowPlayingScreen(
     val state by PlaybackController.state.collectAsState()
     val remoteState by PcRemoteClient.state.collectAsState()
     val remoteActive = remoteState.connected && remoteState.active
+    val isRemotePcTrack = remoteActive && remoteState.isPcLibrarySong
     var localRemoteVol by remember { mutableStateOf<Float?>(null) }
     val scope = rememberCoroutineScope()
     val current = state.playlist.getOrNull(state.currentWindow)
@@ -118,13 +119,14 @@ fun NowPlayingScreen(
 
     // CRITICAL FIX (Bug corazón): look up the current song in the DB-observed
     // library list so isFavorite updates reactively after toggleFavorite().
-    val currentFromDb = remember(current?.id, librarySongs) { if (current != null) librarySongs.firstOrNull { it.id == current.id } else null }
+    val currentFromDb = remember(current?.id, librarySongs, isRemotePcTrack) { if (!isRemotePcTrack && current != null) librarySongs.firstOrNull { it.id == current.id } else null }
     val effectiveCurrent = currentFromDb ?: current
 
     
     // Background album cover bitmap (higher-res 512 for the full-screen bg).
     var bgBitmap by remember(current?.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    androidx.compose.runtime.LaunchedEffect(current?.id) {
+    androidx.compose.runtime.LaunchedEffect(current?.id, isRemotePcTrack) {
+        if (isRemotePcTrack) { bgBitmap = null; return@LaunchedEffect }
         val s = current ?: return@LaunchedEffect
         bgBitmap = withContext(Dispatchers.IO) {
             try {
@@ -316,6 +318,7 @@ fun NowPlayingScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     IconButton(
+                        enabled = !isRemotePcTrack,
                         onClick = {
                             scope.launch {
                                 try {

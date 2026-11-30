@@ -57,6 +57,7 @@ object PhoneShareServer {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var udpSocket: DatagramSocket? = null
     @Volatile private var wifiLock: WifiManager.WifiLock? = null
+    @Volatile private var pendingPcDisconnect = false
     private var scope: CoroutineScope? = null
     private var httpJob: Job? = null
     private var udpJob: Job? = null
@@ -172,6 +173,7 @@ object PhoneShareServer {
             start(context)
             return
         }
+        pendingPcDisconnect = false
         failedAttempts = 0
         blockedUntilMs = 0L
         _state.value = _state.value.copy(
@@ -179,6 +181,17 @@ object PhoneShareServer {
             localIp = getLocalIpv4Address(),
             error = null
         )
+    }
+
+    fun disconnectPcAndStop() {
+        pendingPcDisconnect = true
+        PcRemoteClient.wakeSync()
+        val s = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        s.launch {
+            kotlinx.coroutines.delay(450L)
+            PcRemoteClient.detachFromPc()
+            stop()
+        }
     }
 
     fun stop() {
@@ -295,7 +308,7 @@ object PhoneShareServer {
                             }
                         }
                         val cmds = PcRemoteClient.waitAndDrainCommands(250L)
-                        sendJson(out, 200, "OK", mapOf("ok" to true, "commands" to cmds))
+                        sendJson(out, 200, "OK", mapOf("ok" to true, "disconnect" to pendingPcDisconnect, "commands" to cmds))
                     }
                     path == "/remote-attach" -> {
                         val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456
@@ -306,6 +319,14 @@ object PhoneShareServer {
                             PcRemoteClient.attachFromPc(clientIp, pcPort, remoteCode, pcName)
                         }
                         sendJson(out, 200, "OK", mapOf("ok" to true, "device" to current.deviceName))
+                    }
+                    path == "/disconnect" -> {
+                        PcRemoteClient.detachFromPc()
+                        sendJson(out, 200, "OK", mapOf("ok" to true))
+                        scope?.launch {
+                            kotlinx.coroutines.delay(150L)
+                            stop()
+                        }
                     }
                     path == "/remote-detach" -> {
                         PcRemoteClient.detachFromPc()

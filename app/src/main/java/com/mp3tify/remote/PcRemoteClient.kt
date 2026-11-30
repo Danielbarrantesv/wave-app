@@ -36,7 +36,8 @@ data class PcRemoteState(
     val repeatOne: Boolean = false,
     val currentSong: Song? = null,
     val queueCount: Int = 0,
-    val currentIndex: Int = -1
+    val currentIndex: Int = -1,
+    val isPcLibrarySong: Boolean = false
 )
 
 object PcRemoteClient {
@@ -58,6 +59,10 @@ object PcRemoteClient {
 
     private fun enqueueCommand(cmd: Map<String, Any?>) {
         pendingCommands.add(cmd)
+        synchronized(cmdLock) { cmdLock.notifyAll() }
+    }
+
+    fun wakeSync() {
         synchronized(cmdLock) { cmdLock.notifyAll() }
     }
 
@@ -89,22 +94,24 @@ object PcRemoteClient {
         val cIndex = ((map["currentIndex"] as? Number)?.toInt()) ?: -1
         val pcName = (map["pcName"] as? String)?.takeIf { it.isNotBlank() } ?: _state.value.pcName
         val songMap = map["song"] as? Map<*, *>
+        val rawId = (songMap?.get("id") as? Number)?.toLong() ?: 0L
+        val fromPcLib = rawId > 0L
         val curSong = if (songMap != null) {
             Song(
-                id = ((songMap["id"] as? Number)?.toLong()) ?: 0L,
+                id = rawId,
                 filePath = (songMap["filePath"] as? String) ?: "",
                 fileName = (songMap["fileName"] as? String) ?: "song.mp3",
                 title = songMap["title"] as? String,
                 artist = songMap["artist"] as? String,
                 album = songMap["album"] as? String,
                 durationMs = ((songMap["durationMs"] as? Number)?.toLong()) ?: 0L,
-                artUri = songMap["artUri"] as? String
+                artUri = if (fromPcLib) null else songMap["artUri"] as? String
             )
         } else null
         _state.value = _state.value.copy(
             pcName = pcName, isPlaying = isPlaying, positionMs = pos, durationMs = dur,
             isShuffle = shuffle, repeatOne = repeat, volume = vol, queueCount = qCount,
-            currentIndex = cIndex, currentSong = curSong
+            currentIndex = cIndex, currentSong = curSong, isPcLibrarySong = fromPcLib
         )
     }
 
@@ -114,6 +121,7 @@ object PcRemoteClient {
     }
 
     fun attachFromPc(host: String, port: Int, remoteCode: String, pcName: String) {
+        pendingCommands.clear()
         scope.launch {
             try {
                 _state.value = _state.value.copy(
@@ -133,8 +141,10 @@ object PcRemoteClient {
     }
 
     fun detachFromPc() {
+        pendingCommands.clear()
         stopPolling()
         _state.value = PcRemoteState()
+        PlaybackController.restoreAfterRemoteDisconnect()
     }
 
     fun setActive(active: Boolean) {
@@ -147,6 +157,7 @@ object PcRemoteClient {
             PlaybackController.pauseLocalOnly()
         } else {
             stopPolling()
+            PlaybackController.restoreAfterRemoteDisconnect()
         }
     }
 
