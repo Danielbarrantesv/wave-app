@@ -112,9 +112,10 @@ object PlaybackController {
                         repeatOne = r.repeatOne
                     )
                     _positionMs.value = r.positionMs
-                    val shownSong = r.currentSong ?: _barMeta.value.currentSong
+                    val remoteSong = r.currentSong?.let { rs -> nextList.firstOrNull { it.id == kotlin.math.abs(rs.id) } ?: rs }
+                    val shownSong = remoteSong ?: _barMeta.value.currentSong
                     _barMeta.value = PlayerBarMeta(currentSong = shownSong, isPlaying = r.isPlaying, durationMs = r.durationMs)
-                    if (r.currentSong != null) _currentSongId.value = r.currentSong.id
+                    if (remoteSong != null) _currentSongId.value = remoteSong.id
                 }
             }
         }
@@ -733,7 +734,16 @@ object PlaybackController {
     }
 
     fun play() {
-        if (PcRemoteClient.isRoutingActive()) { pauseLocalOnly(); PcRemoteClient.sendPlay(); return }
+        if (PcRemoteClient.isRoutingActive()) {
+            pauseLocalOnly()
+            val pl = _state.value.playlist
+            if (PcRemoteClient.state.value.queueCount == 0 && pl.isNotEmpty()) {
+                setQueue(pl, _state.value.currentWindow.coerceIn(0, pl.size - 1))
+            } else {
+                PcRemoteClient.sendPlay()
+            }
+            return
+        }
         playInternal(retryOnFailure = true)
     }
 
@@ -845,7 +855,15 @@ object PlaybackController {
     }
 
     fun skipToNext() {
-        if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendNext(); return }
+        if (PcRemoteClient.isRoutingActive()) {
+            val pl = _state.value.playlist
+            if (PcRemoteClient.state.value.queueCount == 0 && pl.isNotEmpty()) {
+                setQueue(pl, (_state.value.currentWindow + 1).mod(pl.size))
+            } else {
+                PcRemoteClient.sendNext()
+            }
+            return
+        }
         try {
             val p = ensureConnected() ?: return
             if (p.hasNextMediaItem()) {
@@ -863,7 +881,15 @@ object PlaybackController {
     }
 
     fun skipToPrevious() {
-        if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendPrev(); return }
+        if (PcRemoteClient.isRoutingActive()) {
+            val pl = _state.value.playlist
+            if (PcRemoteClient.state.value.queueCount == 0 && pl.isNotEmpty()) {
+                setQueue(pl, (_state.value.currentWindow - 1).mod(pl.size))
+            } else {
+                PcRemoteClient.sendPrev()
+            }
+            return
+        }
         try {
             val p = ensureConnected() ?: return
             if (p.hasPreviousMediaItem()) {

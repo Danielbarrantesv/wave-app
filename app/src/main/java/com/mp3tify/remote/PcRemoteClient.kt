@@ -16,6 +16,7 @@ import java.net.NetworkInterface
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 
 data class PcRemoteState(
     val connected: Boolean = false,
@@ -52,6 +53,61 @@ object PcRemoteClient {
     private var pollJob: Job? = null
     @Volatile private var lastVolumeSentMs = 0L
 
+    private val pendingCommands = ConcurrentLinkedQueue<Map<String, Any?>>()
+    private val cmdLock = Object()
+
+    private fun enqueueCommand(cmd: Map<String, Any?>) {
+        pendingCommands.add(cmd)
+        synchronized(cmdLock) { cmdLock.notifyAll() }
+    }
+
+    fun waitAndDrainCommands(waitMs: Long = 250L): List<Map<String, Any?>> {
+        if (pendingCommands.isEmpty()) {
+            synchronized(cmdLock) {
+                if (pendingCommands.isEmpty()) {
+                    try { cmdLock.wait(waitMs) } catch (_: InterruptedException) {}
+                }
+            }
+        }
+        val out = ArrayList<Map<String, Any?>>()
+        while (true) {
+            val item = pendingCommands.poll() ?: break
+            out.add(item)
+        }
+        return out
+    }
+
+    fun updateFromPcState(map: Map<*, *>) {
+        if (!_state.value.connected) return
+        val isPlaying = (map["isPlaying"] as? Boolean) ?: false
+        val pos = ((map["positionMs"] as? Number)?.toLong()) ?: 0L
+        val dur = ((map["durationMs"] as? Number)?.toLong()) ?: 0L
+        val shuffle = (map["isShuffle"] as? Boolean) ?: false
+        val repeat = (map["repeatOne"] as? Boolean) ?: false
+        val vol = ((map["volume"] as? Number)?.toFloat()) ?: _state.value.volume
+        val qCount = ((map["queueCount"] as? Number)?.toInt()) ?: 0
+        val cIndex = ((map["currentIndex"] as? Number)?.toInt()) ?: -1
+        val pcName = (map["pcName"] as? String)?.takeIf { it.isNotBlank() } ?: _state.value.pcName
+        val songMap = map["song"] as? Map<*, *>
+        val curSong = if (songMap != null) {
+            Song(
+                id = ((songMap["id"] as? Number)?.toLong()) ?: 0L,
+                filePath = (songMap["filePath"] as? String) ?: "",
+                fileName = (songMap["fileName"] as? String) ?: "song.mp3",
+                title = songMap["title"] as? String,
+                artist = songMap["artist"] as? String,
+                album = songMap["album"] as? String,
+                durationMs = ((songMap["durationMs"] as? Number)?.toLong()) ?: 0L,
+                artUri = songMap["artUri"] as? String
+            )
+        } else null
+        _state.value = _state.value.copy(
+            pcName = pcName, isPlaying = isPlaying, positionMs = pos, durationMs = dur,
+            isShuffle = shuffle, repeatOne = repeat, volume = vol, queueCount = qCount,
+            currentIndex = cIndex, currentSong = curSong
+        )
+    }
+
     fun isRoutingActive(): Boolean {
         val s = _state.value
         return s.connected && s.active
@@ -70,8 +126,6 @@ object PcRemoteClient {
                     error = null
                 )
                 PlaybackController.pauseLocalOnly()
-                fetchPcSongs()
-                startPolling()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to attach from PC", e)
             }
@@ -91,8 +145,6 @@ object PcRemoteClient {
         _state.value = _state.value.copy(active = active)
         if (active) {
             PlaybackController.pauseLocalOnly()
-            fetchPcSongs()
-            startPolling()
         } else {
             stopPolling()
         }
@@ -229,15 +281,8 @@ object PcRemoteClient {
     }
 
     private fun sendCommand(endpoint: String) {
-        val s = _state.value
-        if (!s.connected || s.host.isBlank()) return
-        scope.launch {
-            try {
-                val url = URL("http://${s.host}:${s.port}/remote/$endpoint?code=${s.code}")
-                val conn = (url.openConnection() as HttpURLConnection).apply { connectTimeout = 3000; readTimeout = 3000; requestMethod = "POST" }
-                conn.responseCode; conn.disconnect()
-            } catch (_: Exception) {}
-        }
+        if (!isRoutingActive()) return
+        enqueueCommand(mapOf("cmd" to endpoint))
     }
 
     fun sendPlay() { _state.value = _state.value.copy(isPlaying = true); sendCommand("play") }
@@ -249,50 +294,32 @@ object PcRemoteClient {
     fun sendRepeat() = sendCommand("repeat")
 
     fun sendSeek(posMs: Long) {
-        val s = _state.value
-        if (!s.connected || s.host.isBlank()) return
-        scope.launch {
-            try {
-                val url = URL("http://${s.host}:${s.port}/remote/seek?code=${s.code}&positionMs=$posMs")
-                val conn = (url.openConnection() as HttpURLConnection).apply { connectTimeout = 3000; readTimeout = 3000; requestMethod = "POST" }
-                conn.responseCode; conn.disconnect()
-            } catch (_: Exception) {}
-        }
+        if (!isRoutingActive()) return
+        _state.value = _state.value.copy(positionMs = posMs)
+        enqueueCommand(mapOf("cmd" to "seek", "positionMs" to posMs))
     }
 
     fun sendVolume(vol: Float) {
-        val s = _state.value
-        if (!s.connected || s.host.isBlank()) return
+        if (!isRoutingActive()) return
         val now = System.currentTimeMillis()
         if (now - lastVolumeSentMs < 150) return
         lastVolumeSentMs = now
-        scope.launch {
-            try {
-                val volStr = String.format(Locale.US, "%.2f", vol)
-                val url = URL("http://${s.host}:${s.port}/remote/volume?code=${s.code}&volume=$volStr")
-                val conn = (url.openConnection() as HttpURLConnection).apply { connectTimeout = 2000; readTimeout = 2000; requestMethod = "POST" }
-                conn.responseCode; conn.disconnect()
-            } catch (_: Exception) {}
-        }
+        enqueueCommand(mapOf("cmd" to "volume", "volume" to vol))
     }
 
     fun playPhoneQueue(songs: List<Song>, startIndex: Int, phoneHost: String, phonePort: Int, phoneCode: String) {
-        val s = _state.value
-        if (!s.connected || s.host.isBlank()) return
-        scope.launch {
-            try {
-                val url = URL("http://${s.host}:${s.port}/remote/playphonequeue?code=${s.code}")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000; readTimeout = 5000; requestMethod = "POST"
-                    doOutput = true; setRequestProperty("Content-Type", "application/json")
-                }
-                val payload = mapOf("startIndex" to startIndex, "phoneHost" to phoneHost, "phonePort" to phonePort, "phoneCode" to phoneCode, "songs" to songs)
-                val bytes = gson.toJson(payload).toByteArray(Charsets.UTF_8)
-                val picked = songs.getOrNull(startIndex)
-                if (picked != null) _state.value = _state.value.copy(isPlaying = true, currentSong = picked, positionMs = 0L, durationMs = picked.durationMs, currentIndex = startIndex, queueCount = songs.size)
-                conn.outputStream.write(bytes); conn.outputStream.close()
-                conn.responseCode; conn.disconnect()
-            } catch (_: Exception) {}
+        if (!isRoutingActive()) return
+        val safeIdx = startIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+        val picked = songs.getOrNull(safeIdx)
+        if (picked != null) {
+            _state.value = _state.value.copy(
+                isPlaying = true, currentSong = picked, positionMs = 0L,
+                durationMs = picked.durationMs, currentIndex = safeIdx, queueCount = songs.size
+            )
         }
+        enqueueCommand(mapOf(
+            "cmd" to "playphonequeue", "startIndex" to safeIdx,
+            "phoneHost" to phoneHost, "phonePort" to phonePort, "phoneCode" to phoneCode, "songs" to songs
+        ))
     }
 }

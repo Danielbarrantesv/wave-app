@@ -269,13 +269,34 @@ object PhoneShareServer {
                     return
                 }
 
-                if (method != "GET" && method != "HEAD") {
+                if (method != "GET" && method != "HEAD" && !(method == "POST" && path == "/remote-sync")) {
                     sendJson(out, 405, "Method Not Allowed", mapOf("error" to "method_not_allowed"))
                     return
                 }
 
                 val repo = Repository.get(context)
                 when {
+                    path == "/remote-sync" -> {
+                        val cl = headers["content-length"]?.toIntOrNull() ?: 0
+                        if (cl > 0 && cl < 2 * 1024 * 1024) {
+                            val buf = ByteArray(cl)
+                            var read = 0
+                            while (read < cl) {
+                                val r = rawIn.read(buf, read, cl - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                            if (read > 0) {
+                                val bodyText = String(buf, 0, read, Charsets.UTF_8)
+                                try {
+                                    val map = gson.fromJson(bodyText, Map::class.java)
+                                    if (map != null) PcRemoteClient.updateFromPcState(map)
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        val cmds = PcRemoteClient.waitAndDrainCommands(250L)
+                        sendJson(out, 200, "OK", mapOf("ok" to true, "commands" to cmds))
+                    }
                     path == "/remote-attach" -> {
                         val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456
                         val remoteCode = query["remoteCode"] ?: ""
