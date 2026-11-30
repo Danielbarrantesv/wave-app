@@ -24,6 +24,8 @@ class Repository private constructor(private val context: Context) {
         /** The default playlist is protected: it can never be renamed or deleted. */
         const val FAVORITES_NAME = "Favoritos"
 
+        val libraryRevision = java.util.concurrent.atomic.AtomicLong(0L)
+
         @Volatile
         private var instance: Repository? = null
 
@@ -135,6 +137,10 @@ class Repository private constructor(private val context: Context) {
     // ------------------------------------------------------------------
     // Mutations
     // ------------------------------------------------------------------
+    private fun notifyLibraryChanged() {
+        libraryRevision.incrementAndGet()
+        com.mp3tify.remote.PcRemoteClient.wakeSync()
+    }
 
     /**
      * CRITICAL: try/catch ONLY — this must NEVER wipe the database.
@@ -152,6 +158,7 @@ class Repository private constructor(private val context: Context) {
                     playlistDao.removeSong(fav.id, song.id)
                 }
             }
+            notifyLibraryChanged()
         } catch (e: Exception) {
             // CRITICAL: never wipe the DB here. Log and continue.
             e.printStackTrace()
@@ -169,6 +176,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun deleteSongById(songId: Long) {
         try {
             songDao.deleteById(songId)
+            notifyLibraryChanged()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -177,6 +185,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun updateSongInfo(songId: Long, title: String?, artist: String?, album: String?) {
         try {
             songDao.updateInfo(songId, title, artist, album)
+            notifyLibraryChanged()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -197,7 +206,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun createPlaylist(name: String, description: String? = null, folderUri: String? = null): Long {
         return try {
             val now = System.currentTimeMillis()
-            playlistDao.insert(
+            val newId = playlistDao.insert(
                 Playlist(
                     name = name,
                     description = description,
@@ -206,6 +215,8 @@ class Repository private constructor(private val context: Context) {
                     folderUri = folderUri
                 )
             )
+            notifyLibraryChanged()
+            newId
         } catch (e: Exception) {
             e.printStackTrace()
             -1L
@@ -217,6 +228,7 @@ class Repository private constructor(private val context: Context) {
             val pl = playlistDao.getById(playlistId) ?: return
             if (pl.name == FAVORITES_NAME) return // protected
             playlistDao.update(pl.copy(name = newName, updatedAt = System.currentTimeMillis()))
+            notifyLibraryChanged()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -227,6 +239,7 @@ class Repository private constructor(private val context: Context) {
             val pl = playlistDao.getById(playlistId) ?: return
             if (pl.name == FAVORITES_NAME) return // protected
             playlistDao.deleteById(playlistId)
+            notifyLibraryChanged()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -235,6 +248,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun addSongsToPlaylist(playlistId: Long, songIds: List<Long>) {
         try {
             playlistDao.addSongsToPlaylist(playlistId, songIds)
+            notifyLibraryChanged()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -243,6 +257,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: Long) {
         try {
             playlistDao.removeSong(playlistId, songId)
+            notifyLibraryChanged()
         } catch (e: Exception) {
             e.printStackTrace()
         }

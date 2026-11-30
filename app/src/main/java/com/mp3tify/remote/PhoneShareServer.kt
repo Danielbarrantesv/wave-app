@@ -308,7 +308,7 @@ object PhoneShareServer {
                             }
                         }
                         val cmds = PcRemoteClient.waitAndDrainCommands(250L)
-                        sendJson(out, 200, "OK", mapOf("ok" to true, "disconnect" to pendingPcDisconnect, "commands" to cmds))
+                        sendJson(out, 200, "OK", mapOf("ok" to true, "disconnect" to pendingPcDisconnect, "libraryRevision" to Repository.libraryRevision.get(), "commands" to cmds))
                     }
                     path == "/remote-attach" -> {
                         val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456
@@ -349,6 +349,17 @@ object PhoneShareServer {
                             "songCount" to songCount,
                             "playlistCount" to plCount
                         ))
+                    }
+                    path == "/toggle-favorite" -> {
+                        val songId = query["songId"]?.toLongOrNull()
+                        val song = if (songId != null) runBlocking { repo.songById(songId) } else null
+                        if (song == null) {
+                            sendJson(out, 404, "Not Found", mapOf("error" to "song_not_found"))
+                        } else {
+                            val newState = !song.isFavorite
+                            runBlocking { repo.toggleFavorite(song) }
+                            sendJson(out, 200, "OK", mapOf("ok" to true, "isFavorite" to newState))
+                        }
                     }
                     path == "/songs" -> {
                         val songs = runBlocking { repo.allSongs() }
