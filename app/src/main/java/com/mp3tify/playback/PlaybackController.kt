@@ -17,6 +17,8 @@ import com.mp3tify.data.model.displayArtist
 import com.mp3tify.data.model.displayTitle
 import com.mp3tify.data.repository.Repository
 import com.mp3tify.equalizer.EqualizerManager
+import com.mp3tify.remote.PcRemoteClient
+import com.mp3tify.remote.PhoneShareServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,6 +67,7 @@ object PlaybackController {
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
     private var pollJob: Job? = null
+    private var remoteMirrorJob: Job? = null
     private var lastRecordedWindow = -1
     private var volumeBoost = 1.0f
 
@@ -90,9 +93,43 @@ object PlaybackController {
     private var lastErrorWasPermanent: Boolean = false
 
     /** Exposes the shared player to MediaPlaybackService (MediaSession). */
+    private fun ensureRemoteMirrorStarted() {
+        if (remoteMirrorJob != null) return
+        remoteMirrorJob = mainScope.launch {
+            PcRemoteClient.state.collect { r ->
+                if (r.connected && r.active) {
+                    val curList = _state.value.playlist
+                    val nextList = if (curList.isEmpty() && r.currentSong != null) listOf(r.currentSong) else curList
+                    _state.value = _state.value.copy(
+                        isPlaying = r.isPlaying,
+                        currentWindow = if (r.currentIndex >= 0) r.currentIndex else _state.value.currentWindow,
+                        positionMs = r.positionMs,
+                        durationMs = r.durationMs,
+                        playlist = nextList,
+                        hasNext = r.queueCount > 1 || nextList.size > 1,
+                        hasPrev = r.queueCount > 1 || nextList.size > 1,
+                        shuffle = r.isShuffle,
+                        repeatOne = r.repeatOne
+                    )
+                    _positionMs.value = r.positionMs
+                    val shownSong = r.currentSong ?: _barMeta.value.currentSong
+                    _barMeta.value = PlayerBarMeta(currentSong = shownSong, isPlaying = r.isPlaying, durationMs = r.durationMs)
+                    if (r.currentSong != null) _currentSongId.value = r.currentSong.id
+                }
+            }
+        }
+    }
+
+    fun pauseLocalOnly() {
+        mainScope.launch {
+            try { player?.pause() } catch (_: Exception) {}
+        }
+    }
+
     fun playerOrNull(): Player? = player
 
     fun connect(context: Context) {
+        ensureRemoteMirrorStarted()
         try {
             // CRITICAL FIX (Bug "ya no reproduce después de un rato"): antes este método
             // hacia `if (player != null) return` sin verificar que el player estuviera
@@ -287,6 +324,7 @@ object PlaybackController {
     }
 
     private fun refreshState() {
+        if (PcRemoteClient.isRoutingActive()) return
         val p = player ?: return
         try {
             val window = p.currentMediaItemIndex
@@ -465,6 +503,26 @@ object PlaybackController {
     }
 
     fun setQueue(songs: List<Song>, startIndex: Int) {
+        if (PcRemoteClient.isRoutingActive()) {
+            pauseLocalOnly()
+            val ctx = appCtx
+            if (!PhoneShareServer.state.value.active && ctx != null) PhoneShareServer.start(ctx)
+            val ps = PhoneShareServer.state.value
+            val safeIdx = startIndex.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+            val picked = songs.getOrNull(safeIdx)
+            _state.value = _state.value.copy(
+                playlist = songs, currentWindow = safeIdx, isPlaying = true,
+                hasNext = songs.size > 1, hasPrev = songs.size > 1,
+                durationMs = picked?.durationMs ?: 0L, positionMs = 0L
+            )
+            if (picked != null) {
+                _currentSongId.value = picked.id
+                _barMeta.value = PlayerBarMeta(picked, true, picked.durationMs)
+            }
+            _positionMs.value = 0L
+            if (ps.localIp.isNotBlank()) PcRemoteClient.playPhoneQueue(songs, safeIdx, ps.localIp, ps.port, ps.code)
+            return
+        }
         // CRITICAL FIX (app se congela con bibliotecas grandes):
         // Antes construiamos los MediaItems en el main thread, incluyendo
         // toArtworkUri() que hace File.exists() por cada cancion (disk I/O).
@@ -675,6 +733,7 @@ object PlaybackController {
     }
 
     fun play() {
+        if (PcRemoteClient.isRoutingActive()) { pauseLocalOnly(); PcRemoteClient.sendPlay(); return }
         playInternal(retryOnFailure = true)
     }
 
@@ -757,6 +816,7 @@ object PlaybackController {
     }
 
     fun pause() {
+        if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendPause(); return }
         try {
             val p = ensureConnected() ?: return
             p.pause()
@@ -785,6 +845,7 @@ object PlaybackController {
     }
 
     fun skipToNext() {
+        if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendNext(); return }
         try {
             val p = ensureConnected() ?: return
             if (p.hasNextMediaItem()) {
@@ -802,6 +863,7 @@ object PlaybackController {
     }
 
     fun skipToPrevious() {
+        if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendPrev(); return }
         try {
             val p = ensureConnected() ?: return
             if (p.hasPreviousMediaItem()) {
@@ -830,6 +892,7 @@ object PlaybackController {
     }
 
     fun seekTo(positionMs: Long) {
+        if (PcRemoteClient.isRoutingActive()) { val s = positionMs.coerceAtLeast(0L); _positionMs.value = s; PcRemoteClient.sendSeek(s); return }
         try {
             val p = ensureConnected() ?: return
             val safe = positionMs.coerceAtLeast(0L); p.seekTo(safe); _positionMs.value = safe
@@ -842,6 +905,7 @@ object PlaybackController {
     }
 
     fun setShuffle(enabled: Boolean) {
+        if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendShuffle(); return }
         try {
             val p = ensureConnected() ?: return
             p.shuffleModeEnabled = enabled
@@ -888,6 +952,7 @@ object PlaybackController {
      * un solo botón, en lugar de tener botones separados para ONE y ALL.
      */
     fun cycleRepeatMode() {
+        if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendRepeat(); return }
         try {
             val p = ensureConnected() ?: return
             p.repeatMode = when (p.repeatMode) {

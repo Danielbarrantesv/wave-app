@@ -276,6 +276,20 @@ object PhoneShareServer {
 
                 val repo = Repository.get(context)
                 when {
+                    path == "/remote-attach" -> {
+                        val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456
+                        val remoteCode = query["remoteCode"] ?: ""
+                        val pcName = query["pcName"]?.takeIf { !it.isBlank() } ?: "Wave PC"
+                        val clientIp = socket.inetAddress?.hostAddress?.removePrefix("::ffff:")?.substringBefore('%') ?: ""
+                        if (!remoteCode.isBlank() && !clientIp.isBlank()) {
+                            PcRemoteClient.attachFromPc(clientIp, pcPort, remoteCode, pcName)
+                        }
+                        sendJson(out, 200, "OK", mapOf("ok" to true, "device" to current.deviceName))
+                    }
+                    path == "/remote-detach" -> {
+                        PcRemoteClient.detachFromPc()
+                        sendJson(out, 200, "OK", mapOf("ok" to true))
+                    }
                     path == "/pair" -> {
                         val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456
                         val remoteCode = query["remoteCode"] ?: ""

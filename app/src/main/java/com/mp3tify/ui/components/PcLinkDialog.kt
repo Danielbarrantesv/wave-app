@@ -41,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Switch
+import com.mp3tify.remote.PcRemoteClient
 import com.mp3tify.remote.PhoneShareServer
 import com.mp3tify.ui.t
 
@@ -49,6 +51,7 @@ fun PcLinkDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val shareState by PhoneShareServer.state.collectAsState()
+    val remoteState by PcRemoteClient.state.collectAsState()
     var copied by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -145,6 +148,24 @@ fun PcLinkDialog(onDismiss: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
+                    }
+                    if (remoteState.connected) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Control remoto (${remoteState.pcName})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Switch(
+                                checked = remoteState.active,
+                                onCheckedChange = { PcRemoteClient.setActive(it) }
+                            )
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(

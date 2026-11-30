@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
 import com.mp3tify.data.model.Song
+import com.mp3tify.playback.PlaybackController
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,6 +69,7 @@ object PcRemoteClient {
                     pcName = pcName.ifBlank { "Wave PC" },
                     error = null
                 )
+                PlaybackController.pauseLocalOnly()
                 fetchPcSongs()
                 startPolling()
             } catch (e: Exception) {
@@ -88,8 +90,11 @@ object PcRemoteClient {
         }
         _state.value = _state.value.copy(active = active)
         if (active) {
+            PlaybackController.pauseLocalOnly()
             fetchPcSongs()
             startPolling()
+        } else {
+            stopPolling()
         }
     }
 
@@ -235,8 +240,8 @@ object PcRemoteClient {
         }
     }
 
-    fun sendPlay() = sendCommand("play")
-    fun sendPause() = sendCommand("pause")
+    fun sendPlay() { _state.value = _state.value.copy(isPlaying = true); sendCommand("play") }
+    fun sendPause() { _state.value = _state.value.copy(isPlaying = false); sendCommand("pause") }
     fun sendToggle() = sendCommand("toggle")
     fun sendNext() = sendCommand("next")
     fun sendPrev() = sendCommand("prev")
@@ -283,6 +288,8 @@ object PcRemoteClient {
                 }
                 val payload = mapOf("startIndex" to startIndex, "phoneHost" to phoneHost, "phonePort" to phonePort, "phoneCode" to phoneCode, "songs" to songs)
                 val bytes = gson.toJson(payload).toByteArray(Charsets.UTF_8)
+                val picked = songs.getOrNull(startIndex)
+                if (picked != null) _state.value = _state.value.copy(isPlaying = true, currentSong = picked, positionMs = 0L, durationMs = picked.durationMs, currentIndex = startIndex, queueCount = songs.size)
                 conn.outputStream.write(bytes); conn.outputStream.close()
                 conn.responseCode; conn.disconnect()
             } catch (_: Exception) {}
