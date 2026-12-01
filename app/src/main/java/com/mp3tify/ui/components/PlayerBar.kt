@@ -16,7 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhoneAndroid
+import com.mp3tify.remote.PcRemoteClient
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -118,8 +122,25 @@ fun PlayerBar(state: PlaybackState, onOpenNowPlaying: () -> Unit, livePosition: 
                         .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val remoteState by PcRemoteClient.state.collectAsState()
+                    val isPcSong = remoteState.connected && remoteState.active && remoteState.isPcLibrarySong
                     AlbumArt(song = current, size = 40.dp)
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(5.dp),
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPcSong) Icons.Filled.Computer else Icons.Filled.PhoneAndroid,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             current?.displayTitle ?: "",

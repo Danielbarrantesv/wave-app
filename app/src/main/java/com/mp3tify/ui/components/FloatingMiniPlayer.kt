@@ -45,6 +45,7 @@ object FloatingMiniPlayer {
     private var artJob: Job? = null
     private var hideActionsJob: Job? = null
     private var lastSongId: Long? = null
+    private var lastArtUri: String? = null
     private var savedX = -1
     private var savedY = -1
     private var isDarkTheme = true
@@ -174,8 +175,9 @@ object FloatingMiniPlayer {
 
         fun bindArt(song: Song?) {
             val sid = song?.id
-            if (sid == lastSongId && coverIv.drawable != null) return
-            lastSongId = sid; artJob?.cancel()
+            val sArt = song?.artUri
+            if (sid == lastSongId && sArt == lastArtUri && coverIv.drawable != null) return
+            lastSongId = sid; lastArtUri = sArt; artJob?.cancel()
             fun showPlaceholder() { coverIv.scaleType = ImageView.ScaleType.CENTER_INSIDE; coverIv.setColorFilter(subArgb); coverIv.setImageResource(R.drawable.ic_music_note) }
             fun showBmp(bmp: android.graphics.Bitmap) { coverIv.clearColorFilter(); coverIv.scaleType = ImageView.ScaleType.CENTER_CROP; coverIv.setImageBitmap(bmp) }
             if (song == null) { showPlaceholder(); return }
@@ -203,7 +205,7 @@ object FloatingMiniPlayer {
         hideActionsJob?.cancel(); hideActionsJob = null
         collectJob?.cancel(); collectJob = null
         artJob?.cancel(); artJob = null
-        lastSongId = null
+        lastSongId = null; lastArtUri = null
         val v = rootView ?: return
         rootView = null
         try { wm?.removeViewImmediate(v) } catch (_: Exception) {}

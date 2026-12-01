@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
@@ -124,19 +126,18 @@ fun NowPlayingScreen(
 
     
     // Background album cover bitmap (higher-res 512 for the full-screen bg).
-    var bgBitmap by remember(current?.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    androidx.compose.runtime.LaunchedEffect(current?.id, isRemotePcTrack) {
-        if (isRemotePcTrack) { bgBitmap = null; return@LaunchedEffect }
-        val s = current ?: return@LaunchedEffect
+    var bgBitmap by remember(effectiveCurrent?.id, effectiveCurrent?.artUri) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    androidx.compose.runtime.LaunchedEffect(effectiveCurrent?.id, effectiveCurrent?.artUri, isRemotePcTrack) {
+        val s = effectiveCurrent ?: run { bgBitmap = null; return@LaunchedEffect }
         bgBitmap = withContext(Dispatchers.IO) {
             try {
-                // Try cached JPG first (faster)
                 val artPath = s.artUri?.takeIf { it.isNotBlank() }
                 if (artPath != null && artPath.startsWith("/") && java.io.File(artPath).exists()) {
                     android.graphics.BitmapFactory.decodeFile(artPath)
-                } else {
-                    // Fall back to decoding ID3 from the audio file
+                } else if (!isRemotePcTrack) {
                     AlbumArtCache.decode(context, s.filePath, 512)
+                } else {
+                    null
                 }
             } catch (e: Exception) {
                 null
@@ -308,14 +309,27 @@ fun NowPlayingScreen(
                         color = Color.White
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        current.displayArtist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isRemotePcTrack) Icons.Filled.Computer else Icons.Filled.PhoneAndroid,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.82f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            current.displayArtist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     IconButton(
                         enabled = !isRemotePcTrack,

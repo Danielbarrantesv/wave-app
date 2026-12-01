@@ -303,12 +303,19 @@ object PhoneShareServer {
                                 val bodyText = String(buf, 0, read, Charsets.UTF_8)
                                 try {
                                     val map = gson.fromJson(bodyText, Map::class.java)
-                                    if (map != null) PcRemoteClient.updateFromPcState(map)
+                                    if (map != null) PcRemoteClient.updateFromPcState(map, context)
                                 } catch (_: Exception) {}
                             }
                         }
                         val cmds = PcRemoteClient.waitAndDrainCommands(250L)
-                        sendJson(out, 200, "OK", mapOf("ok" to true, "disconnect" to pendingPcDisconnect, "libraryRevision" to Repository.libraryRevision.get(), "commands" to cmds))
+                        val needArtId = PcRemoteClient.consumeNeedArtSongId()
+                        val syncResp = HashMap<String, Any?>()
+                        syncResp["ok"] = true
+                        syncResp["disconnect"] = pendingPcDisconnect
+                        syncResp["libraryRevision"] = Repository.libraryRevision.get()
+                        syncResp["commands"] = cmds
+                        if (needArtId > 0L) syncResp["needArtSongId"] = needArtId
+                        sendJson(out, 200, "OK", syncResp)
                     }
                     path == "/remote-attach" -> {
                         val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456

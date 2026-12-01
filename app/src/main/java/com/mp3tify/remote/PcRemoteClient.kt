@@ -53,6 +53,13 @@ object PcRemoteClient {
 
     private var pollJob: Job? = null
     @Volatile private var lastVolumeSentMs = 0L
+    @Volatile private var pendingNeedArtSongId = 0L
+
+    fun consumeNeedArtSongId(): Long {
+        val id = pendingNeedArtSongId
+        pendingNeedArtSongId = 0L
+        return id
+    }
 
     private val pendingCommands = ConcurrentLinkedQueue<Map<String, Any?>>()
     private val cmdLock = Object()
@@ -82,7 +89,7 @@ object PcRemoteClient {
         return out
     }
 
-    fun updateFromPcState(map: Map<*, *>) {
+    fun updateFromPcState(map: Map<*, *>, context: Context? = null) {
         if (!_state.value.connected) return
         val isPlaying = (map["isPlaying"] as? Boolean) ?: false
         val pos = ((map["positionMs"] as? Number)?.toLong()) ?: 0L
@@ -96,6 +103,42 @@ object PcRemoteClient {
         val songMap = map["song"] as? Map<*, *>
         val rawId = (songMap?.get("id") as? Number)?.toLong() ?: 0L
         val fromPcLib = rawId > 0L
+        val hasArt = (map["hasArt"] as? Boolean) ?: false
+        val artB64 = map["artBase64"] as? String
+        var resolvedArtUri: String? = if (fromPcLib) null else songMap?.get("artUri") as? String
+        if (fromPcLib && context != null) {
+            try {
+                val dir = java.io.File(context.applicationContext.cacheDir, "pc_art")
+                if (!dir.exists()) dir.mkdirs()
+                if (!artB64.isNullOrBlank()) {
+                    val bytes = android.util.Base64.decode(artB64, android.util.Base64.DEFAULT)
+                    if (bytes.isNotEmpty()) {
+                        val tag = artB64.hashCode().toUInt().toString()
+                        val target = java.io.File(dir, "song_${rawId}_${tag}.jpg")
+                        if (!target.exists() || target.length() != bytes.size.toLong()) {
+                            dir.listFiles { f -> f.name.startsWith("song_${rawId}_") }?.forEach { old ->
+                                if (old.name != target.name) old.delete()
+                            }
+                            val tmp = java.io.File(dir, "tmp_${rawId}.jpg")
+                            tmp.writeBytes(bytes)
+                            tmp.renameTo(target)
+                        }
+                        val allFiles = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+                        if (allFiles.size > 25) allFiles.drop(25).forEach { it.delete() }
+                        resolvedArtUri = target.absolutePath
+                        if (pendingNeedArtSongId == rawId) pendingNeedArtSongId = 0L
+                    }
+                } else if (hasArt) {
+                    val existing = dir.listFiles { f -> f.name.startsWith("song_${rawId}_") && f.length() > 0L }
+                        ?.maxByOrNull { it.lastModified() }
+                    if (existing != null) {
+                        resolvedArtUri = existing.absolutePath
+                    } else {
+                        pendingNeedArtSongId = rawId
+                    }
+                }
+            } catch (_: Exception) {}
+        }
         val curSong = if (songMap != null) {
             Song(
                 id = rawId,
@@ -105,7 +148,7 @@ object PcRemoteClient {
                 artist = songMap["artist"] as? String,
                 album = songMap["album"] as? String,
                 durationMs = ((songMap["durationMs"] as? Number)?.toLong()) ?: 0L,
-                artUri = if (fromPcLib) null else songMap["artUri"] as? String
+                artUri = resolvedArtUri
             )
         } else null
         _state.value = _state.value.copy(
