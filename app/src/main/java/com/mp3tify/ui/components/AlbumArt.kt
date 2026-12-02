@@ -63,7 +63,8 @@ fun AlbumArt(song: Song?, size: Dp, modifier: Modifier = Modifier) {
     LaunchedEffect(song?.id, song?.artUri, coilFailed) {
         val s = song ?: return@LaunchedEffect
         if (recoveredBitmap != null) return@LaunchedEffect
-        if ((model == null || coilFailed) && s.filePath.isNotBlank()) {
+        val isLocalPath = s.filePath.startsWith("content://") || s.filePath.startsWith("/") || s.filePath.startsWith("file://")
+        if ((model == null || coilFailed) && isLocalPath) {
             val decoded = withContext(AlbumArtCache.dispatcher) { try { AlbumArtCache.decode(context, s.filePath, 256) } catch (_: Exception) { null } }
             if (decoded != null) recoveredBitmap = decoded
         }

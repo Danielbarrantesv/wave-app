@@ -12,8 +12,8 @@ android {
         applicationId = "com.mp3tify"
         minSdk = 24
         targetSdk = 36
-        versionCode = 61
-        versionName = "2.5.65"
+        versionCode = 62
+        versionName = "2.5.66"
     }
 
     buildTypes {

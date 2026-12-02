@@ -23,6 +23,7 @@ import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.DatagramPacket
@@ -282,7 +283,13 @@ object PhoneShareServer {
                     return
                 }
 
-                if (method != "GET" && method != "HEAD" && !(method == "POST" && path == "/remote-sync")) {
+                val allowedPost = method == "POST" && (
+                    path == "/remote-sync" ||
+                    path == "/pc-library" ||
+                    path == "/pc-art-batch" ||
+                    path == "/upload-from-pc"
+                )
+                if (method != "GET" && method != "HEAD" && !allowedPost) {
                     sendJson(out, 405, "Method Not Allowed", mapOf("error" to "method_not_allowed"))
                     return
                 }
@@ -309,13 +316,73 @@ object PhoneShareServer {
                         }
                         val cmds = PcRemoteClient.waitAndDrainCommands(250L)
                         val needArtId = PcRemoteClient.consumeNeedArtSongId()
+                        val needPcArtIds = PcRemoteClient.consumeNeedPcArtBatch(8)
+                        val rState = PcRemoteClient.state.value
                         val syncResp = HashMap<String, Any?>()
                         syncResp["ok"] = true
                         syncResp["disconnect"] = pendingPcDisconnect
                         syncResp["libraryRevision"] = Repository.libraryRevision.get()
                         syncResp["commands"] = cmds
                         if (needArtId > 0L) syncResp["needArtSongId"] = needArtId
+                        if (needPcArtIds.isNotEmpty()) syncResp["needPcArtIds"] = needPcArtIds
+                        if (rState.connected && !rState.pcLibrarySynced) syncResp["needPcLibrary"] = true
                         sendJson(out, 200, "OK", syncResp)
+                    }
+                    path == "/pc-library" -> {
+                        val cl = headers["content-length"]?.toIntOrNull() ?: 0
+                        if (cl > 0 && cl < 16 * 1024 * 1024) {
+                            val buf = readBodyBytes(rawIn, cl)
+                            if (buf.isNotEmpty()) {
+                                val bodyText = String(buf, Charsets.UTF_8)
+                                try {
+                                    val list = gson.fromJson(bodyText, List::class.java)
+                                        ?.filterIsInstance<Map<*, *>>() ?: emptyList()
+                                    PcRemoteClient.updatePcLibrary(context, list)
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        sendJson(out, 200, "OK", mapOf("ok" to true))
+                    }
+                    path == "/pc-art-batch" -> {
+                        val cl = headers["content-length"]?.toIntOrNull() ?: 0
+                        if (cl > 0 && cl < 4 * 1024 * 1024) {
+                            val buf = readBodyBytes(rawIn, cl)
+                            if (buf.isNotEmpty()) {
+                                val bodyText = String(buf, Charsets.UTF_8)
+                                try {
+                                    val map = gson.fromJson(bodyText, Map::class.java)
+                                    val items = (map?.get("items") as? List<*>)?.filterIsInstance<Map<*, *>>() ?: emptyList()
+                                    PcRemoteClient.applyPcArtBatch(context, items)
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        sendJson(out, 200, "OK", mapOf("ok" to true))
+                    }
+                    path == "/upload-from-pc" -> {
+                        sock.soTimeout = 120_000
+                        val clLong = headers["content-length"]?.toLongOrNull() ?: 0L
+                        val transferId = query["transferId"] ?: ""
+                        val songId = query["songId"]?.toLongOrNull() ?: 0L
+                        val fileName = query["fileName"]?.takeIf { it.isNotBlank() } ?: "song_${songId}.mp3"
+                        val mime = query["mime"]?.takeIf { it.isNotBlank() }
+                        val failedOnPc = query["failed"] == "1"
+                        val tempFile: File? = if (!failedOnPc && clLong > 0L && clLong < 500L * 1024 * 1024) {
+                            val tmp = File(context.cacheDir, "pc_ul_${System.nanoTime()}.tmp")
+                            val written = streamBodyToFile(rawIn, clLong, tmp)
+                            if (written > 0L) tmp else { tmp.delete(); null }
+                        } else null
+                        runBlocking {
+                            PcRemoteClient.handleUploadedSongFromPc(
+                                context = context,
+                                transferId = transferId,
+                                songId = songId,
+                                fileName = fileName,
+                                mimeType = mime,
+                                tempFile = tempFile,
+                                failedOnPc = failedOnPc || tempFile == null
+                            )
+                        }
+                        sendJson(out, 200, "OK", mapOf("ok" to true))
                     }
                     path == "/remote-attach" -> {
                         val pcPort = query["pcPort"]?.toIntOrNull() ?: 45456
@@ -653,6 +720,35 @@ object PhoneShareServer {
         out.write(hdr.toByteArray(Charsets.US_ASCII))
         if (!headOnly && body.isNotEmpty()) out.write(body)
         out.flush()
+    }
+
+    private fun readBodyBytes(inp: InputStream, contentLength: Int): ByteArray {
+        val buf = ByteArray(contentLength)
+        var read = 0
+        while (read < contentLength) {
+            val r = inp.read(buf, read, contentLength - read)
+            if (r <= 0) break
+            read += r
+        }
+        return if (read == contentLength) buf else buf.copyOf(read)
+    }
+
+    private fun streamBodyToFile(inp: InputStream, contentLength: Long, destFile: File): Long {
+        val buf = ByteArray(65536)
+        var rem = contentLength
+        var total = 0L
+        FileOutputStream(destFile).use { fos ->
+            while (rem > 0L) {
+                val toRead = minOf(buf.size.toLong(), rem).toInt()
+                val n = inp.read(buf, 0, toRead)
+                if (n <= 0) break
+                fos.write(buf, 0, n)
+                total += n
+                rem -= n
+            }
+            fos.flush()
+        }
+        return total
     }
 
     private fun readLineAscii(inp: InputStream): String? {

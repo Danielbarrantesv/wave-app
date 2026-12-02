@@ -3,7 +3,9 @@ package com.mp3tify.data.repository
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import com.mp3tify.backup.BackupUriManager
 import com.mp3tify.data.db.Mp3tifyDatabase
 import com.mp3tify.data.model.Playlist
 import com.mp3tify.data.model.PlaylistSong
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 
@@ -651,6 +654,80 @@ class Repository private constructor(private val context: Context) {
             // if (added > 0) createGenrePlaylists()
             ImportResult(added, duplicates, total)
         }
+
+    suspend fun importLocalAudioToFolder(
+        destTreeUri: Uri,
+        fileName: String,
+        mimeType: String?,
+        sourceFile: File
+    ): Song? = withContext(Dispatchers.IO) {
+        try {
+            if (!sourceFile.exists() || sourceFile.length() <= 0L) return@withContext null
+            BackupUriManager.saveTreeUri(context, destTreeUri)
+            val destTree = DocumentFile.fromTreeUri(context, destTreeUri) ?: return@withContext null
+            val cleanName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "track_${System.currentTimeMillis()}.mp3" }
+            val targetName = SongFileOps.uniqueName(destTree, cleanName)
+            val parentDoc = DocumentsContract.buildDocumentUriUsingTree(
+                destTreeUri,
+                DocumentsContract.getTreeDocumentId(destTreeUri)
+            ) ?: return@withContext null
+            val ext = cleanName.substringAfterLast('.', "").lowercase()
+            val resolvedMime = mimeType?.takeIf { it.startsWith("audio/") } ?: when (ext) {
+                "m4a" -> "audio/mp4"
+                "aac" -> "audio/aac"
+                "flac" -> "audio/flac"
+                "ogg" -> "audio/ogg"
+                "wav" -> "audio/wav"
+                "opus" -> "audio/opus"
+                else -> "audio/mpeg"
+            }
+            val created = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDoc,
+                resolvedMime,
+                targetName
+            ) ?: return@withContext null
+            var copied = 0L
+            try {
+                val out = context.contentResolver.openOutputStream(created)
+                    ?: throw IllegalStateException("Output stream null")
+                FileInputStream(sourceFile).use { inp ->
+                    out.use { o ->
+                        copied = inp.copyTo(o, 32768)
+                        o.flush()
+                    }
+                }
+                if (copied <= 0L) throw IllegalStateException("Empty copy")
+            } catch (e: Exception) {
+                try { DocumentsContract.deleteDocument(context.contentResolver, created) } catch (_: Exception) {}
+                return@withContext null
+            }
+            val createdDf = DocumentFile.fromSingleUri(context, created) ?: return@withContext null
+            val actualName = createdDf.name ?: targetName
+            val actualSize = sourceFile.length()
+            val artDir = File(context.filesDir, "art"); if (!artDir.exists()) artDir.mkdirs()
+            val retriever = MediaMetadataRetriever()
+            val built = buildSong(createdDf, created.toString(), actualName, actualSize, retriever, artDir)
+            try { retriever.release() } catch (_: Exception) {}
+            val songToInsert = built ?: Song(
+                filePath = created.toString(),
+                fileName = actualName,
+                fileSize = actualSize,
+                title = actualName.substringBeforeLast('.').ifBlank { actualName },
+                durationMs = 1L,
+                mimeType = resolvedMime,
+                dateAddedSec = System.currentTimeMillis() / 1000,
+                lastModified = createdDf.lastModified()
+            )
+            val newId = songDao.insert(songToInsert)
+            val finalSong = if (newId > 0L) songToInsert.copy(id = newId) else (songDao.getByPath(created.toString()) ?: songToInsert)
+            notifyLibraryChanged()
+            finalSong
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
 
     /** Reads metadata + embedded art + fingerprint. Returns null if the file is rejected. */
     private fun buildSong(

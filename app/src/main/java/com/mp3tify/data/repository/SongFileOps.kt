@@ -104,7 +104,7 @@ object SongFileOps {
         }
     }
 
-    private fun uniqueName(dir: DocumentFile, desired: String): String {
+    fun uniqueName(dir: DocumentFile, desired: String): String {
         if (dir.findFile(desired) == null) return desired
         val dot = desired.lastIndexOf('.')
         val base = if (dot > 0) desired.substring(0, dot) else desired

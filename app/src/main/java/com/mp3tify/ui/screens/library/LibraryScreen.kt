@@ -40,10 +40,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveEta
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
@@ -53,9 +55,11 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -122,6 +126,7 @@ import com.mp3tify.ui.components.SongFileActionsHost
 import com.mp3tify.ui.components.SongRow
 import com.mp3tify.ui.t
 import com.mp3tify.ui.components.PcLinkDialog
+import com.mp3tify.remote.PcRemoteClient
 import com.mp3tify.remote.PhoneShareServer
 import com.mp3tify.ui.tf
 import com.mp3tify.ui.viewmodel.LibraryViewModel
@@ -185,6 +190,51 @@ fun LibraryScreen(
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showPcLinkDialog by remember { mutableStateOf(false) }
     val pcShareState by PhoneShareServer.state.collectAsState()
+    val remoteState by PcRemoteClient.state.collectAsState()
+    val pcCopyState by PcRemoteClient.copyState.collectAsState()
+    var viewingPcLibrary by remember { mutableStateOf(false) }
+    var pcSearchQuery by remember { mutableStateOf("") }
+    var pcSortOrder by remember { mutableStateOf(Repository.SortOrder.TITLE) }
+    var pcSortMenuOpen by remember { mutableStateOf(false) }
+    var pcSelectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pcSongForOptions by remember { mutableStateOf<Song?>(null) }
+    var pendingCopySongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+
+    LaunchedEffect(remoteState.connected) {
+        if (!remoteState.connected) {
+            viewingPcLibrary = false
+            pcSelectedIds = emptySet()
+            pcSongForOptions = null
+            pcSearchQuery = ""
+        } else if (!remoteState.pcLibrarySynced) {
+            PcRemoteClient.requestPcLibrarySync()
+        }
+    }
+
+    LaunchedEffect(pcCopyState.finishedMessage) {
+        val msg = pcCopyState.finishedMessage
+        if (!msg.isNullOrBlank()) {
+            PcRemoteClient.clearCopyFinishedMessage()
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val copyPcDestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        val targets = pendingCopySongs
+        pendingCopySongs = emptyList()
+        if (uri != null && targets.isNotEmpty()) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            PcRemoteClient.startCopySongsToPhone(context, targets, uri)
+            pcSelectedIds = emptySet()
+        }
+    }
     val sleepTimerMinutes by SleepTimerManager.activeMinutes.collectAsState()
     var songForAddToPlaylist by remember { mutableStateOf<Song?>(null) }
     var songToEdit by remember { mutableStateOf<Song?>(null) }
@@ -262,23 +312,58 @@ fun LibraryScreen(
                 TopAppBar(
                     title = { Row(verticalAlignment = Alignment.CenterVertically) { Image(painter = painterResource(id = R.drawable.ic_wave_logo), contentDescription = null, modifier = Modifier.size(width = 36.dp, height = 21.dp)); Spacer(Modifier.width(8.dp)); Text(t("app_name"), style = MaterialTheme.typography.titleLarge) } },
                     actions = {
-                        IconButton(onClick = onOpenSearch) {
+                        val iconBtnMod = if (remoteState.connected) Modifier.size(38.dp) else Modifier
+                        IconButton(onClick = onOpenSearch, modifier = iconBtnMod) {
                             Icon(Icons.Filled.Search, contentDescription = t("search_placeholder"))
                         }
-                        IconButton(onClick = { showAddMusicDialog = true }) {
+                        IconButton(onClick = { showAddMusicDialog = true }, modifier = iconBtnMod) {
                             Icon(Icons.Filled.LibraryMusic, contentDescription = t("add_music"))
                         }
-                        IconButton(onClick = onOpenDriveMode) {
+                        IconButton(onClick = onOpenDriveMode, modifier = iconBtnMod) {
                             Icon(Icons.Filled.DriveEta, contentDescription = t("drive_mode"))
                         }
-                        IconButton(onClick = { showPcLinkDialog = true }) {
+                        if (remoteState.connected) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (viewingPcLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (viewingPcLibrary) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .clickable {
+                                        viewingPcLibrary = !viewingPcLibrary
+                                        if (viewingPcLibrary && !remoteState.pcLibrarySynced) {
+                                            PcRemoteClient.requestPcLibrarySync()
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (viewingPcLibrary) Icons.Filled.Computer else Icons.Filled.PhoneAndroid,
+                                        contentDescription = if (viewingPcLibrary) t("switch_to_phone") else t("switch_to_pc"),
+                                        tint = if (viewingPcLibrary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = if (viewingPcLibrary) t("pc_source_pc") else t("pc_source_phone"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (viewingPcLibrary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = { showPcLinkDialog = true }, modifier = iconBtnMod) {
                             Icon(
                                 Icons.Filled.Computer,
                                 contentDescription = t("pc_connect_title"),
                                 tint = if (pcShareState.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
                             )
                         }
-                        IconButton(onClick = onOpenSettings) {
+                        IconButton(onClick = onOpenSettings, modifier = iconBtnMod) {
                             Icon(Icons.Filled.Settings, contentDescription = t("settings"))
                         }
                     },
@@ -299,6 +384,77 @@ fun LibraryScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
+                if (pcCopyState.inProgress) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Filled.Download,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    tf("copying_from_pc", pcCopyState.done.coerceAtLeast(1), pcCopyState.total.coerceAtLeast(1)),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (pcCopyState.currentTitle.isNotBlank()) {
+                                    Text(
+                                        pcCopyState.currentTitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(140.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = if (pcCopyState.total > 0) (pcCopyState.done.toFloat() / pcCopyState.total).coerceIn(0f, 1f) else 0f,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+                if (viewingPcLibrary && remoteState.connected) {
+                    PcLibrarySection(
+                        pcName = remoteState.pcName.ifBlank { "Wave PC" },
+                        songs = remoteState.pcSongs,
+                        songsWithArt = remoteState.pcSongsWithArt,
+                        librarySynced = remoteState.pcLibrarySynced,
+                        searchQuery = pcSearchQuery,
+                        onSearchQueryChange = { pcSearchQuery = it },
+                        sortOrder = pcSortOrder,
+                        sortMenuOpen = pcSortMenuOpen,
+                        onSortMenuOpenChange = { pcSortMenuOpen = it },
+                        onSortSelect = { pcSortOrder = it; pcSortMenuOpen = false },
+                        selectedIds = pcSelectedIds,
+                        onToggleSelect = { id ->
+                            pcSelectedIds = if (pcSelectedIds.contains(id)) pcSelectedIds - id else pcSelectedIds + id
+                        },
+                        onClearSelection = { pcSelectedIds = emptySet() },
+                        onCopySelected = { picked ->
+                            pendingCopySongs = picked
+                            try { copyPcDestLauncher.launch(null) } catch (e: Exception) { e.printStackTrace() }
+                        },
+                        onPlaySong = { PcRemoteClient.playPcSong(it) },
+                        onPlayAll = { PcRemoteClient.playAllPcLibrary(false) },
+                        onShuffleAll = { PcRemoteClient.playAllPcLibrary(true) },
+                        onOpenMenu = { pcSongForOptions = it },
+                        onRefresh = { PcRemoteClient.requestPcLibrarySync() },
+                        onSwitchToPhone = { viewingPcLibrary = false },
+                        currentPlayingSongId = if (remoteState.active && remoteState.isPcLibrarySong) currentSongId else null,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                } else {
                 // SelectionBanner fijo arriba (NO scrollea con la lista)
                 if (selectionMode) {
                     SelectionBanner(
@@ -560,7 +716,7 @@ fun LibraryScreen(
                                             onClick = { if (selectionMode) vm.toggleSelected(song.id) else vm.play(song) },
                                             onLongClick = { if (selectionMode) vm.toggleSelected(song.id) else songForOptions = song },
                                             modifier = Modifier.weight(1f),
-                                            isPlaying = song.id == currentSongId,
+                                            isPlaying = song.id == currentSongId && !(remoteState.connected && remoteState.active && remoteState.isPcLibrarySong),
                                             artSize = if (isLandscape) 76.dp else 120.dp
                                         )
                                     }
@@ -591,7 +747,7 @@ fun LibraryScreen(
                                         onLongClick = { if (selectionMode) vm.toggleSelected(song.id) else songForOptions = song },
                                         onOpenMenu = { songForOptions = song },
                                     onToggleFavorite = { vm.toggleFavorite(song) },
-                                    isPlaying = song.id == currentSongId,
+                                    isPlaying = song.id == currentSongId && !(remoteState.connected && remoteState.active && remoteState.isPcLibrarySong),
                                     onAddToPlaylist = {
                                         songForAddToPlaylist = song
                                         showAddToPlaylistDialog = true
@@ -608,6 +764,7 @@ fun LibraryScreen(
                 AutoHideCountToolbar(scrollState = scrollState, count = songs.size, isGrid = viewMode == ViewMode.GRID, onToggleView = { val next = if (viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST; scope.launch { Preferences.setLibraryViewMode(next.name) } }, sleepTimerActive = sleepTimerMinutes > 0, onOpenSleepTimer = { showSleepTimerDialog = true })
                 ScrollJumpButtons(scrollState = scrollState, modifier = Modifier.align(Alignment.CenterEnd).padding(top = 52.dp, bottom = 96.dp, end = 2.dp))
                 }
+                } // closes phone library else branch
                 } // closes Column added for fixed SelectionBanner
         }
 
@@ -821,6 +978,19 @@ fun LibraryScreen(
 
     if (showPcLinkDialog) {
         PcLinkDialog(onDismiss = { showPcLinkDialog = false })
+    }
+
+    pcSongForOptions?.let { pcSong ->
+        PcSongOptionsDialog(
+            song = pcSong,
+            onPlayOnPc = { PcRemoteClient.playPcSong(pcSong) },
+            onCopyToPhone = {
+                pendingCopySongs = listOf(pcSong)
+                try { copyPcDestLauncher.launch(null) } catch (e: Exception) { e.printStackTrace() }
+            },
+            onSelect = { pcSelectedIds = pcSelectedIds + pcSong.id },
+            onDismiss = { pcSongForOptions = null }
+        )
     }
 
     songToEdit?.let { song ->
@@ -1655,3 +1825,296 @@ private fun SongGridCard(
     }
 }
 
+
+
+@Composable
+private fun PcLibrarySection(
+    pcName: String,
+    songs: List<Song>,
+    songsWithArt: Set<Long>,
+    librarySynced: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    sortOrder: Repository.SortOrder,
+    sortMenuOpen: Boolean,
+    onSortMenuOpenChange: (Boolean) -> Unit,
+    onSortSelect: (Repository.SortOrder) -> Unit,
+    selectedIds: Set<Long>,
+    onToggleSelect: (Long) -> Unit,
+    onClearSelection: () -> Unit,
+    onCopySelected: (List<Song>) -> Unit,
+    onPlaySong: (Song) -> Unit,
+    onPlayAll: () -> Unit,
+    onShuffleAll: () -> Unit,
+    onOpenMenu: (Song) -> Unit,
+    onRefresh: () -> Unit,
+    onSwitchToPhone: () -> Unit,
+    currentPlayingSongId: Long?,
+    modifier: Modifier = Modifier
+) {
+    val sortedAndFiltered = remember(songs, searchQuery, sortOrder) {
+        val q = searchQuery.trim().lowercase()
+        val filtered = if (q.isEmpty()) songs else songs.filter {
+            (it.title ?: it.fileName).lowercase().contains(q) ||
+                (it.artist ?: "").lowercase().contains(q) ||
+                (it.album ?: "").lowercase().contains(q)
+        }
+        when (sortOrder) {
+            Repository.SortOrder.RECENTLY_ADDED -> filtered.sortedByDescending { it.dateAddedSec }
+            Repository.SortOrder.RECENTLY_PLAYED -> filtered.sortedByDescending { it.lastPlayedAt }
+            Repository.SortOrder.TITLE -> filtered.sortedBy { it.displayTitle.lowercase() }
+            Repository.SortOrder.ARTIST -> filtered.sortedBy { it.displayArtist.lowercase() }
+            Repository.SortOrder.DURATION -> filtered.sortedByDescending { it.durationMs }
+        }
+    }
+    val scrollState = rememberLazyListState()
+
+    Column(modifier = modifier) {
+        if (selectedIds.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onClearSelection) {
+                        Icon(Icons.Filled.Close, contentDescription = t("cancel"))
+                    }
+                    Text(
+                        tf("selected_count", selectedIds.size),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1
+                    )
+                    TextButton(
+                        onClick = {
+                            val picked = songs.filter { selectedIds.contains(it.id) }
+                            if (picked.isNotEmpty()) onCopySelected(picked)
+                        }
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(t("copy_to_phone"))
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Filled.Computer,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            tf("pc_library_title", pcName),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            tf("songs_count", sortedAndFiltered.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Box {
+                        IconButton(onClick = { onSortMenuOpenChange(true) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Filled.Sort, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { onSortMenuOpenChange(false) }) {
+                            DropdownMenuItem(text = { Text(t("sort_title")) }, onClick = { onSortSelect(Repository.SortOrder.TITLE) })
+                            DropdownMenuItem(text = { Text(t("sort_artist")) }, onClick = { onSortSelect(Repository.SortOrder.ARTIST) })
+                            DropdownMenuItem(text = { Text(t("sort_recently_added")) }, onClick = { onSortSelect(Repository.SortOrder.RECENTLY_ADDED) })
+                            DropdownMenuItem(text = { Text(t("sort_duration")) }, onClick = { onSortSelect(Repository.SortOrder.DURATION) })
+                        }
+                    }
+                    IconButton(onClick = onPlayAll, enabled = songs.isNotEmpty(), modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = t("play_all"), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = onShuffleAll, enabled = songs.isNotEmpty(), modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Filled.Shuffle, contentDescription = t("shuffle"), tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = { Text(t("search_placeholder"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchQueryChange("") }) {
+                                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = onSwitchToPhone) {
+                        Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(t("pc_source_phone"))
+                    }
+                }
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                !librarySynced && songs.isEmpty() -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(12.dp))
+                        Text(t("pc_library_loading"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                sortedAndFiltered.isEmpty() -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Filled.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            if (songs.isEmpty()) t("pc_library_empty") else t("no_results"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                else -> {
+                    ScrollbarLazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = scrollState,
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)
+                    ) {
+                        items(sortedAndFiltered, key = { "pc_${it.id}" }) { song ->
+                            LaunchedEffect(song.id, song.artUri) {
+                                if (song.artUri.isNullOrBlank() && songsWithArt.contains(song.id)) {
+                                    PcRemoteClient.queuePcArtFetch(song.id)
+                                }
+                            }
+                            val isSelected = selectedIds.contains(song.id)
+                            Box(
+                                Modifier.background(
+                                    if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent
+                                )
+                            ) {
+                                SongRow(
+                                    song = song,
+                                    onClick = {
+                                        if (selectedIds.isNotEmpty()) onToggleSelect(song.id)
+                                        else onPlaySong(song)
+                                    },
+                                    onLongClick = { onToggleSelect(song.id) },
+                                    isPlaying = song.id == currentPlayingSongId,
+                                    onOpenMenu = { onOpenMenu(song) }
+                                )
+                            }
+                        }
+                    }
+                    ScrollJumpButtons(
+                        scrollState = scrollState,
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(top = 12.dp, bottom = 96.dp, end = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PcSongOptionsDialog(
+    song: Song,
+    onPlayOnPc: () -> Unit,
+    onCopyToPhone: () -> Unit,
+    onSelect: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AlbumArt(song = song, size = 44.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            song.displayTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            song.displayArtist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                Row(
+                    Modifier.fillMaxWidth().clickable { onDismiss(); onPlayOnPc() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text(t("play_on_pc"), style = MaterialTheme.typography.bodyLarge)
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable { onDismiss(); onCopyToPhone() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text(t("copy_to_phone_choose_folder"), style = MaterialTheme.typography.bodyLarge)
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable { onDismiss(); onSelect() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.CheckBox, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text(t("select_songs"), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+    }
+}

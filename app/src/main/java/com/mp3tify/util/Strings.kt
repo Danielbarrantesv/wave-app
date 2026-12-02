@@ -222,7 +222,21 @@ object Strings {
         "pc_connect_stop" to "Detener",
         "pc_connect_network" to "Red local",
         "pc_connect_hint" to "Mantén Wave abierto en tu celular mientras escuchas en la PC.",
-        "copy" to "Copiar"
+        "copy" to "Copiar",
+        "switch_to_pc" to "Ver música de PC",
+        "switch_to_phone" to "Ver música del celular",
+        "pc_library_title" to "Biblioteca de %1\$s",
+        "pc_library_loading" to "Sincronizando canciones de la PC…",
+        "pc_library_empty" to "No hay canciones en Wave PC",
+        "copy_to_phone" to "Copiar al celular",
+        "copy_to_phone_choose_folder" to "Elegir carpeta y copiar",
+        "play_on_pc" to "Reproducir en PC",
+        "copying_from_pc" to "Copiando desde PC (%1\$d/%2\$d)…",
+        "copied_from_pc_ok" to "Se copiaron %1\$d canciones al celular",
+        "copied_from_pc_one_ok" to "Canción copiada al celular",
+        "copied_from_pc_fail" to "No se pudo copiar la canción",
+        "pc_source_phone" to "Cel",
+        "pc_source_pc" to "PC"
     )
 
     // ------------------------------------------------------------------
@@ -427,7 +441,21 @@ object Strings {
         "pc_connect_stop" to "Stop",
         "pc_connect_network" to "Local network",
         "pc_connect_hint" to "Keep Wave open on your phone while listening on your PC.",
-        "copy" to "Copy"
+        "copy" to "Copy",
+        "switch_to_pc" to "View PC music",
+        "switch_to_phone" to "View phone music",
+        "pc_library_title" to "%1\$s library",
+        "pc_library_loading" to "Syncing songs from PC…",
+        "pc_library_empty" to "No songs in Wave PC",
+        "copy_to_phone" to "Copy to phone",
+        "copy_to_phone_choose_folder" to "Choose folder & copy",
+        "play_on_pc" to "Play on PC",
+        "copying_from_pc" to "Copying from PC (%1\$d/%2\$d)…",
+        "copied_from_pc_ok" to "Copied %1\$d songs to phone",
+        "copied_from_pc_one_ok" to "Song copied to phone",
+        "copied_from_pc_fail" to "Could not copy song",
+        "pc_source_phone" to "Phone",
+        "pc_source_pc" to "PC"
     )
 
     // ------------------------------------------------------------------
@@ -632,7 +660,21 @@ object Strings {
         "pc_connect_stop" to "停止",
         "pc_connect_network" to "ローカルネットワーク",
         "pc_connect_hint" to "PCで再生中はスマホのWaveを開いたままにしてください。",
-        "copy" to "コピー"
+        "copy" to "コピー",
+        "switch_to_pc" to "PCの音楽を見る",
+        "switch_to_phone" to "スマホの音楽を見る",
+        "pc_library_title" to "%1\$s のライブラリ",
+        "pc_library_loading" to "PCの曲を同期中…",
+        "pc_library_empty" to "Wave PCに曲がありません",
+        "copy_to_phone" to "スマホにコピー",
+        "copy_to_phone_choose_folder" to "フォルダを選んでコピー",
+        "play_on_pc" to "PCで再生",
+        "copying_from_pc" to "PCからコピー中 (%1\$d/%2\$d)…",
+        "copied_from_pc_ok" to "%1\$d 曲をスマホにコピーしました",
+        "copied_from_pc_one_ok" to "曲をスマホにコピーしました",
+        "copied_from_pc_fail" to "曲をコピーできませんでした",
+        "pc_source_phone" to "スマホ",
+        "pc_source_pc" to "PC"
     )
 
     // ------------------------------------------------------------------
@@ -837,7 +879,21 @@ object Strings {
         "pc_connect_stop" to "Stoppen",
         "pc_connect_network" to "Lokales Netzwerk",
         "pc_connect_hint" to "Lass Wave auf dem Handy geöffnet, während du am PC hörst.",
-        "copy" to "Kopieren"
+        "copy" to "Kopieren",
+        "switch_to_pc" to "PC-Musik ansehen",
+        "switch_to_phone" to "Handy-Musik ansehen",
+        "pc_library_title" to "Bibliothek von %1\$s",
+        "pc_library_loading" to "Songs vom PC werden synchronisiert…",
+        "pc_library_empty" to "Keine Songs in Wave PC",
+        "copy_to_phone" to "Auf Handy kopieren",
+        "copy_to_phone_choose_folder" to "Ordner wählen & kopieren",
+        "play_on_pc" to "Auf PC abspielen",
+        "copying_from_pc" to "Kopiere vom PC (%1\$d/%2\$d)…",
+        "copied_from_pc_ok" to "%1\$d Songs auf Handy kopiert",
+        "copied_from_pc_one_ok" to "Song auf Handy kopiert",
+        "copied_from_pc_fail" to "Song konnte nicht kopiert werden",
+        "pc_source_phone" to "Handy",
+        "pc_source_pc" to "PC"
     )
 
     // ------------------------------------------------------------------
@@ -1042,7 +1098,21 @@ object Strings {
         "pc_connect_stop" to "Arrêter",
         "pc_connect_network" to "Réseau local",
         "pc_connect_hint" to "Gardez Wave ouvert sur votre téléphone pendant l'écoute sur PC.",
-        "copy" to "Copier"
+        "copy" to "Copier",
+        "switch_to_pc" to "Voir la musique du PC",
+        "switch_to_phone" to "Voir la musique du téléphone",
+        "pc_library_title" to "Bibliothèque de %1\$s",
+        "pc_library_loading" to "Synchronisation des titres du PC…",
+        "pc_library_empty" to "Aucun titre dans Wave PC",
+        "copy_to_phone" to "Copier sur le téléphone",
+        "copy_to_phone_choose_folder" to "Choisir un dossier et copier",
+        "play_on_pc" to "Lire sur PC",
+        "copying_from_pc" to "Copie depuis le PC (%1\$d/%2\$d)…",
+        "copied_from_pc_ok" to "%1\$d titres copiés sur le téléphone",
+        "copied_from_pc_one_ok" to "Titre copié sur le téléphone",
+        "copied_from_pc_fail" to "Impossible de copier le titre",
+        "pc_source_phone" to "Tel",
+        "pc_source_pc" to "PC"
     )
 
     // ------------------------------------------------------------------
@@ -1247,7 +1317,21 @@ object Strings {
         "pc_connect_stop" to "중지",
         "pc_connect_network" to "로컬 네트워크",
         "pc_connect_hint" to "PC에서 듣는 동안 휴대폰에서 Wave를 열어 두세요.",
-        "copy" to "복사"
+        "copy" to "복사",
+        "switch_to_pc" to "PC 음악 보기",
+        "switch_to_phone" to "휴대폰 음악 보기",
+        "pc_library_title" to "%1\$s 라이브러리",
+        "pc_library_loading" to "PC 곡 동기화 중…",
+        "pc_library_empty" to "Wave PC에 곡이 없습니다",
+        "copy_to_phone" to "휴대폰으로 복사",
+        "copy_to_phone_choose_folder" to "폴더 선택 후 복사",
+        "play_on_pc" to "PC에서 재생",
+        "copying_from_pc" to "PC에서 복사 중 (%1\$d/%2\$d)…",
+        "copied_from_pc_ok" to "%1\$d곡을 휴대폰으로 복사했습니다",
+        "copied_from_pc_one_ok" to "곡을 휴대폰으로 복사했습니다",
+        "copied_from_pc_fail" to "곡을 복사하지 못했습니다",
+        "pc_source_phone" to "폰",
+        "pc_source_pc" to "PC"
     )
 
     private val all: Map<String, Map<String, String>> = mapOf(

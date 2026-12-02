@@ -1,10 +1,18 @@
 package com.mp3tify.remote
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.google.gson.Gson
+import com.mp3tify.backup.BackupUriManager
 import com.mp3tify.data.model.Song
+import com.mp3tify.data.model.displayTitle
+import com.mp3tify.data.repository.Repository
 import com.mp3tify.playback.PlaybackController
+import com.mp3tify.ui.I18n
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +35,8 @@ data class PcRemoteState(
     val code: String = "",
     val volume: Float = 1f,
     val pcSongs: List<Song> = emptyList(),
+    val pcSongsWithArt: Set<Long> = emptySet(),
+    val pcLibrarySynced: Boolean = false,
     val connecting: Boolean = false,
     val error: String? = null,
     val isPlaying: Boolean = false,
@@ -40,6 +50,16 @@ data class PcRemoteState(
     val isPcLibrarySong: Boolean = false
 )
 
+data class PcCopyState(
+    val inProgress: Boolean = false,
+    val total: Int = 0,
+    val done: Int = 0,
+    val added: Int = 0,
+    val failed: Int = 0,
+    val currentTitle: String = "",
+    val finishedMessage: String? = null
+)
+
 object PcRemoteClient {
     private const val TAG = "PcRemoteClient"
     private const val DEFAULT_PORT = 45456
@@ -51,14 +71,49 @@ object PcRemoteClient {
     private val _state = MutableStateFlow(PcRemoteState())
     val state: StateFlow<PcRemoteState> = _state.asStateFlow()
 
+    private val _copyState = MutableStateFlow(PcCopyState())
+    val copyState: StateFlow<PcCopyState> = _copyState.asStateFlow()
+
+    private data class PendingCopyTransfer(
+        val destTreeUri: Uri,
+        val total: Int,
+        var done: Int = 0,
+        var added: Int = 0,
+        var failed: Int = 0
+    )
+
     private var pollJob: Job? = null
     @Volatile private var lastVolumeSentMs = 0L
     @Volatile private var pendingNeedArtSongId = 0L
+    private val needPcArtQueue = ConcurrentLinkedQueue<Long>()
+    private val requestedPcArtIds = ConcurrentHashMap.newKeySet<Long>()
+    private val activeTransfers = ConcurrentHashMap<String, PendingCopyTransfer>()
 
     fun consumeNeedArtSongId(): Long {
         val id = pendingNeedArtSongId
         pendingNeedArtSongId = 0L
         return id
+    }
+
+    fun queuePcArtFetch(songId: Long) {
+        if (songId <= 0L) return
+        if (!_state.value.pcSongsWithArt.contains(songId)) return
+        if (!requestedPcArtIds.add(songId)) return
+        needPcArtQueue.add(songId)
+        wakeSync()
+    }
+
+    fun consumeNeedPcArtBatch(maxCount: Int = 8): List<Long> {
+        val out = ArrayList<Long>(maxCount)
+        while (out.size < maxCount) {
+            val id = needPcArtQueue.poll() ?: break
+            out.add(id)
+        }
+        return out
+    }
+
+    fun clearCopyFinishedMessage() {
+        _copyState.value = _copyState.value.copy(finishedMessage = null)
     }
 
     private val pendingCommands = ConcurrentLinkedQueue<Map<String, Any?>>()
@@ -123,7 +178,7 @@ object PcRemoteClient {
                             tmp.writeBytes(bytes)
                             tmp.renameTo(target)
                         }
-                        val allFiles = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+                        val allFiles = dir.listFiles { f -> f.name.startsWith("song_") }?.sortedByDescending { it.lastModified() } ?: emptyList()
                         if (allFiles.size > 25) allFiles.drop(25).forEach { it.delete() }
                         resolvedArtUri = target.absolutePath
                         if (pendingNeedArtSongId == rawId) pendingNeedArtSongId = 0L
@@ -185,8 +240,12 @@ object PcRemoteClient {
 
     fun detachFromPc() {
         pendingCommands.clear()
+        needPcArtQueue.clear()
+        requestedPcArtIds.clear()
+        activeTransfers.clear()
         stopPolling()
         _state.value = PcRemoteState()
+        _copyState.value = PcCopyState()
         PlaybackController.restoreAfterRemoteDisconnect()
     }
 
@@ -377,5 +436,184 @@ object PcRemoteClient {
             "cmd" to "playphonequeue", "startIndex" to safeIdx,
             "phoneHost" to phoneHost, "phonePort" to phonePort, "phoneCode" to phoneCode, "songs" to songs
         ))
+    }
+
+    fun requestPcLibrarySync() {
+        if (!_state.value.connected) return
+        enqueueCommand(mapOf("cmd" to "syncpclibrary"))
+    }
+
+    fun updatePcLibrary(context: Context, rawItems: List<Map<*, *>>) {
+        val artDir = File(context.applicationContext.cacheDir, "pc_art")
+        val songs = ArrayList<Song>(rawItems.size)
+        val withArt = HashSet<Long>()
+        for (item in rawItems) {
+            val id = (item["id"] as? Number)?.toLong() ?: 0L
+            if (id <= 0L) continue
+            val hasArt = (item["hasArt"] as? Boolean) == true
+            if (hasArt) withArt.add(id)
+            val cachedFile = File(artDir, "lib_${id}.jpg")
+            val cachedArtPath = if (hasArt && cachedFile.exists() && cachedFile.length() > 0L) cachedFile.absolutePath else null
+            songs.add(
+                Song(
+                    id = id,
+                    filePath = "pc://song/$id",
+                    fileName = (item["fileName"] as? String) ?: "song_$id.mp3",
+                    fileSize = (item["fileSize"] as? Number)?.toLong() ?: 0L,
+                    title = item["title"] as? String,
+                    artist = item["artist"] as? String,
+                    album = item["album"] as? String,
+                    durationMs = (item["durationMs"] as? Number)?.toLong() ?: 0L,
+                    trackNo = (item["trackNo"] as? Number)?.toInt(),
+                    year = (item["year"] as? Number)?.toInt(),
+                    mimeType = item["mimeType"] as? String,
+                    dateAddedSec = (item["dateAddedSec"] as? Number)?.toLong() ?: 0L,
+                    artUri = cachedArtPath,
+                    isFavorite = (item["isFavorite"] as? Boolean) == true,
+                    genre = item["genre"] as? String
+                )
+            )
+        }
+        requestedPcArtIds.clear()
+        needPcArtQueue.clear()
+        _state.value = _state.value.copy(
+            pcSongs = songs,
+            pcSongsWithArt = withArt,
+            pcLibrarySynced = true
+        )
+    }
+
+    fun applyPcArtBatch(context: Context, items: List<Map<*, *>>) {
+        val artDir = File(context.applicationContext.cacheDir, "pc_art")
+        if (!artDir.exists()) artDir.mkdirs()
+        val updatedPaths = HashMap<Long, String>()
+        for (item in items) {
+            val id = (item["id"] as? Number)?.toLong() ?: 0L
+            val b64 = item["artBase64"] as? String
+            if (id <= 0L || b64.isNullOrBlank()) continue
+            try {
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                if (bytes.isNotEmpty()) {
+                    val target = File(artDir, "lib_${id}.jpg")
+                    val tmp = File(artDir, "tmp_lib_${id}.jpg")
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(target)
+                    updatedPaths[id] = target.absolutePath
+                }
+            } catch (_: Exception) {}
+        }
+        if (updatedPaths.isNotEmpty()) {
+            try {
+                val libFiles = artDir.listFiles { f -> f.name.startsWith("lib_") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+                if (libFiles.size > 300) libFiles.drop(300).forEach { it.delete() }
+            } catch (_: Exception) {}
+            val curList = _state.value.pcSongs
+            if (curList.isNotEmpty()) {
+                val nextList = curList.map { s ->
+                    val p = updatedPaths[s.id]
+                    if (p != null) s.copy(artUri = p) else s
+                }
+                _state.value = _state.value.copy(pcSongs = nextList)
+            }
+        }
+    }
+
+    fun playPcSong(song: Song) {
+        if (!_state.value.connected) return
+        if (!_state.value.active) setActive(true)
+        _state.value = _state.value.copy(
+            isPlaying = true,
+            currentSong = song,
+            positionMs = 0L,
+            durationMs = song.durationMs,
+            isPcLibrarySong = true
+        )
+        enqueueCommand(mapOf("cmd" to "playsong", "songId" to song.id))
+    }
+
+    fun playAllPcLibrary(shuffle: Boolean) {
+        if (!_state.value.connected) return
+        if (!_state.value.active) setActive(true)
+        enqueueCommand(mapOf("cmd" to "playpclibrary", "shuffle" to shuffle))
+    }
+
+    fun startCopySongsToPhone(context: Context, songs: List<Song>, destTreeUri: Uri) {
+        if (!_state.value.connected || songs.isEmpty()) return
+        BackupUriManager.saveTreeUri(context, destTreeUri)
+        val tid = UUID.randomUUID().toString()
+        activeTransfers[tid] = PendingCopyTransfer(destTreeUri = destTreeUri, total = songs.size)
+        _copyState.value = PcCopyState(
+            inProgress = true,
+            total = songs.size,
+            done = 0,
+            added = 0,
+            failed = 0,
+            currentTitle = songs.first().displayTitle
+        )
+        enqueueCommand(mapOf(
+            "cmd" to "uploadsongstophone",
+            "transferId" to tid,
+            "songIds" to songs.map { it.id }
+        ))
+    }
+
+    suspend fun handleUploadedSongFromPc(
+        context: Context,
+        transferId: String,
+        songId: Long,
+        fileName: String,
+        mimeType: String?,
+        tempFile: File?,
+        failedOnPc: Boolean
+    ) {
+        try {
+            val transfer = activeTransfers[transferId] ?: return
+            var importedOk = false
+            synchronized(transfer) {
+                _copyState.value = _copyState.value.copy(currentTitle = fileName)
+            }
+            if (!failedOnPc && tempFile != null && tempFile.exists() && tempFile.length() > 0L) {
+                val inserted = Repository.get(context).importLocalAudioToFolder(
+                    destTreeUri = transfer.destTreeUri,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    sourceFile = tempFile
+                )
+                importedOk = inserted != null
+            }
+            val finishedMsg: String?
+            synchronized(transfer) {
+                if (importedOk) transfer.added++ else transfer.failed++
+                transfer.done++
+                if (transfer.done >= transfer.total) {
+                    activeTransfers.remove(transferId)
+                    finishedMsg = when {
+                        transfer.added == 1 && transfer.total == 1 -> I18n.t("copied_from_pc_one_ok")
+                        transfer.added > 0 -> I18n.tf("copied_from_pc_ok", transfer.added)
+                        else -> I18n.t("copied_from_pc_fail")
+                    }
+                    _copyState.value = PcCopyState(
+                        inProgress = false,
+                        total = transfer.total,
+                        done = transfer.done,
+                        added = transfer.added,
+                        failed = transfer.failed,
+                        currentTitle = "",
+                        finishedMessage = finishedMsg
+                    )
+                } else {
+                    _copyState.value = _copyState.value.copy(
+                        inProgress = true,
+                        total = transfer.total,
+                        done = transfer.done,
+                        added = transfer.added,
+                        failed = transfer.failed,
+                        currentTitle = fileName
+                    )
+                }
+            }
+        } finally {
+            try { tempFile?.delete() } catch (_: Exception) {}
+        }
     }
 }
