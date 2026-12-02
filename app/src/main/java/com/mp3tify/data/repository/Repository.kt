@@ -194,6 +194,28 @@ class Repository private constructor(private val context: Context) {
         }
     }
 
+    suspend fun updateSongInfoFromPc(
+        songId: Long,
+        title: String?,
+        artist: String?,
+        album: String?,
+        genre: String?,
+        artUri: String?
+    ): Song? {
+        return try {
+            songDao.updateInfoAndArt(songId, title, artist, album, genre, artUri)
+            val updated = songDao.getById(songId)
+            if (updated != null) {
+                com.mp3tify.playback.PlaybackController.updateSongMetadataInMemory(updated)
+            }
+            notifyLibraryChanged()
+            updated
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
     suspend fun updateMovedSong(songId: Long, filePath: String, fileName: String) {
         try { songDao.getById(songId)?.let { songDao.update(it.copy(filePath = filePath, fileName = fileName)) } } catch (e: Exception) { e.printStackTrace() }
     }

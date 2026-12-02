@@ -331,7 +331,8 @@ object PhoneShareServer {
                     path == "/remote-sync" ||
                     path == "/pc-library" ||
                     path == "/pc-art-batch" ||
-                    path == "/upload-from-pc"
+                    path == "/upload-from-pc" ||
+                    path == "/edit-song"
                 )
                 if (method != "GET" && method != "HEAD" && !allowedPost) {
                     sendJson(out, 405, "Method Not Allowed", mapOf("error" to "method_not_allowed"))
@@ -471,6 +472,82 @@ object PhoneShareServer {
                             "playlistCount" to plCount
                         ))
                     }
+                    path == "/edit-song" -> {
+                        val cl = headers["content-length"]?.toIntOrNull() ?: 0
+                        if (cl <= 0 || cl > 8 * 1024 * 1024) {
+                            sendJson(out, 400, "Bad Request", mapOf("ok" to false, "error" to "invalid_body"))
+                        } else {
+                            val buf = readBodyBytes(rawIn, cl)
+                            val bodyText = String(buf, Charsets.UTF_8)
+                            val map = try { gson.fromJson(bodyText, Map::class.java) } catch (_: Exception) { null }
+                            val songId = (map?.get("songId") as? Number)?.toLong()
+                            val song = if (songId != null && songId > 0L) runBlocking { repo.songById(songId) } else null
+                            if (song == null || songId == null) {
+                                sendJson(out, 404, "Not Found", mapOf("ok" to false, "error" to "song_not_found"))
+                            } else {
+                                val newTitle = (map["title"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                                val newArtist = (map["artist"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                                val newAlbum = (map["album"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                                val newGenre = (map["genre"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                                val artB64 = (map["artBase64"] as? String)?.takeIf { it.isNotBlank() }
+
+                                var finalArtUri = song.artUri
+                                if (artB64 != null) {
+                                    try {
+                                        val rawArt = android.util.Base64.decode(artB64, android.util.Base64.DEFAULT)
+                                        if (rawArt.isNotEmpty()) {
+                                            val artDir = File(context.filesDir, "art")
+                                            if (!artDir.exists()) artDir.mkdirs()
+                                            artDir.listFiles { f -> f.name.startsWith("art_edit_${songId}_") }?.forEach {
+                                                try { it.delete() } catch (_: Exception) {}
+                                            }
+                                            val targetFile = File(artDir, "art_edit_${songId}_${System.currentTimeMillis()}.jpg")
+                                            val bmp = android.graphics.BitmapFactory.decodeByteArray(rawArt, 0, rawArt.size)
+                                            if (bmp != null) {
+                                                val maxDim = maxOf(bmp.width, bmp.height)
+                                                val scaled = if (maxDim > 1200) {
+                                                    val ratio = 1200f / maxDim.toFloat()
+                                                    android.graphics.Bitmap.createScaledBitmap(
+                                                        bmp,
+                                                        (bmp.width * ratio).toInt().coerceAtLeast(1),
+                                                        (bmp.height * ratio).toInt().coerceAtLeast(1),
+                                                        true
+                                                    )
+                                                } else bmp
+                                                FileOutputStream(targetFile).use { fos ->
+                                                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, fos)
+                                                }
+                                                if (scaled !== bmp) scaled.recycle()
+                                                bmp.recycle()
+                                                finalArtUri = targetFile.absolutePath
+                                                com.mp3tify.ui.components.AlbumArtCache.clear()
+                                            } else {
+                                                FileOutputStream(targetFile).use { fos -> fos.write(rawArt) }
+                                                finalArtUri = targetFile.absolutePath
+                                                com.mp3tify.ui.components.AlbumArtCache.clear()
+                                            }
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+
+                                val updated = runBlocking {
+                                    repo.updateSongInfoFromPc(songId, newTitle, newArtist, newAlbum, newGenre, finalArtUri)
+                                }
+                                if (updated != null) {
+                                    sendJson(out, 200, "OK", mapOf(
+                                        "ok" to true,
+                                        "hasArt" to !updated.artUri.isNullOrBlank(),
+                                        "title" to updated.title,
+                                        "artist" to updated.artist,
+                                        "album" to updated.album,
+                                        "genre" to updated.genre
+                                    ))
+                                } else {
+                                    sendJson(out, 500, "Error", mapOf("ok" to false, "error" to "db_update_failed"))
+                                }
+                            }
+                        }
+                    }
                     path == "/toggle-favorite" -> {
                         val songId = query["songId"]?.toLongOrNull()
                         val song = if (songId != null) runBlocking { repo.songById(songId) } else null
@@ -528,7 +605,7 @@ object PhoneShareServer {
                             sendStatus(out, 404, "Not Found", "text/plain", ByteArray(0), headOnly = method == "HEAD")
                         } else {
                             val mime = if (bytes.size >= 4 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()) "image/png" else "image/jpeg"
-                            sendStatus(out, 200, "OK", mime, bytes, headOnly = method == "HEAD", extraHeaders = mapOf("Cache-Control" to "max-age=3600"))
+                            sendStatus(out, 200, "OK", mime, bytes, headOnly = method == "HEAD", extraHeaders = mapOf("Cache-Control" to "no-cache"))
                         }
                     }
                     path.startsWith("/stream/") -> {

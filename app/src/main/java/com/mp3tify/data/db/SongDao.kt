@@ -86,6 +86,9 @@ interface SongDao {
     @Query("UPDATE songs SET title = :title, artist = :artist, album = :album WHERE id = :id")
     suspend fun updateInfo(id: Long, title: String?, artist: String?, album: String?)
 
+    @Query("UPDATE songs SET title = :title, artist = :artist, album = :album, genre = :genre, artUri = :artUri WHERE id = :id")
+    suspend fun updateInfoAndArt(id: Long, title: String?, artist: String?, album: String?, genre: String?, artUri: String?)
+
     @Query("UPDATE songs SET filePath = :filePath, artUri = :artUri WHERE id = :id")
     suspend fun updateSongPaths(id: Long, filePath: String, artUri: String?)
 }

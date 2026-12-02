@@ -171,6 +171,26 @@ object PlaybackController {
         }
     }
 
+    fun updateSongMetadataInMemory(updated: Song) {
+        mainScope.launch {
+            val cur = _state.value
+            var changed = false
+            val nextList = cur.playlist.map { item ->
+                if (item.id == updated.id) {
+                    changed = true
+                    updated
+                } else item
+            }
+            if (changed) {
+                _state.value = cur.copy(playlist = nextList)
+            }
+            val barSong = _barMeta.value.currentSong
+            if (barSong != null && barSong.id == updated.id) {
+                _barMeta.value = _barMeta.value.copy(currentSong = updated)
+            }
+        }
+    }
+
     fun pauseLocalOnly() {
         mainScope.launch {
             try { player?.pause() } catch (_: Exception) {}
