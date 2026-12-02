@@ -220,21 +220,24 @@ object PcRemoteClient {
 
     fun attachFromPc(host: String, port: Int, remoteCode: String, pcName: String) {
         pendingCommands.clear()
-        scope.launch {
-            try {
-                _state.value = _state.value.copy(
-                    connected = true,
-                    active = true,
-                    host = host,
-                    port = port,
-                    code = remoteCode,
-                    pcName = pcName.ifBlank { "Wave PC" },
-                    error = null
-                )
-                PlaybackController.pauseLocalOnly()
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to attach from PC", e)
-            }
+        needPcArtQueue.clear()
+        requestedPcArtIds.clear()
+        try {
+            _state.value = _state.value.copy(
+                connected = true,
+                active = true,
+                host = host,
+                port = port,
+                code = remoteCode,
+                pcName = pcName.ifBlank { "Wave PC" },
+                pcSongs = emptyList(),
+                pcSongsWithArt = emptySet(),
+                pcLibrarySynced = false,
+                error = null
+            )
+            PlaybackController.pauseLocalOnly()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to attach from PC", e)
         }
     }
 

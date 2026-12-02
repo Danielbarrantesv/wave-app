@@ -59,118 +59,148 @@ object PhoneShareServer {
     @Volatile private var udpSocket: DatagramSocket? = null
     @Volatile private var wifiLock: WifiManager.WifiLock? = null
     @Volatile private var pendingPcDisconnect = false
+    private val serverLock = Any()
+    private val serverGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private var scope: CoroutineScope? = null
     private var httpJob: Job? = null
     private var udpJob: Job? = null
+    private var disconnectJob: Job? = null
 
     @Volatile private var failedAttempts = 0
     @Volatile private var blockedUntilMs = 0L
 
     fun start(context: Context) {
         val ctx = context.applicationContext
-        if (_state.value.active && serverSocket != null && serverSocket?.isClosed == false) {
+        synchronized(serverLock) {
+            try { disconnectJob?.cancel() } catch (_: Exception) {}
+            disconnectJob = null
+
+            if (!pendingPcDisconnect && _state.value.active && serverSocket != null && serverSocket?.isClosed == false) {
+                val ip = getLocalIpv4Address()
+                failedAttempts = 0
+                blockedUntilMs = 0L
+                _state.value = _state.value.copy(localIp = ip, error = null)
+                return
+            }
+            stopLocked()
+            pendingPcDisconnect = false
+            failedAttempts = 0
+            blockedUntilMs = 0L
+            serverGeneration.incrementAndGet()
+
+            val code = generateCode()
             val ip = getLocalIpv4Address()
-            _state.value = _state.value.copy(localIp = ip, error = null)
-            return
-        }
-        stop()
-
-        val code = generateCode()
-        val ip = getLocalIpv4Address()
-        val device = listOfNotNull(
-            Build.MANUFACTURER?.takeIf { it.isNotBlank() },
-            Build.MODEL?.takeIf { it.isNotBlank() }
-        ).joinToString(" ").ifBlank { "Wave Android" }
-
-        try {
-            val ss = try {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(DEFAULT_HTTP_PORT))
-                }
-            } catch (_: Exception) {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(0))
-                }
-            }
-            serverSocket = ss
-            val boundPort = ss.localPort
-
-            val ds = try {
-                DatagramSocket(null).apply {
-                    reuseAddress = true
-                    broadcast = true
-                    bind(InetSocketAddress(DISCOVERY_UDP_PORT))
-                }
-            } catch (_: Exception) {
-                null
-            }
-            udpSocket = ds
+            val device = listOfNotNull(
+                Build.MANUFACTURER?.takeIf { it.isNotBlank() },
+                Build.MODEL?.takeIf { it.isNotBlank() }
+            ).joinToString(" ").ifBlank { "Wave Android" }
 
             try {
-                val wm = ctx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                @Suppress("DEPRECATION")
-                wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Wave:PhoneShare")?.apply {
-                    setReferenceCounted(false)
-                    acquire()
-                }
-            } catch (_: Exception) {}
-
-            val newScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            scope = newScope
-            _state.value = PhoneShareState(
-                active = true,
-                code = code,
-                port = boundPort,
-                localIp = ip,
-                deviceName = device,
-                error = null
-            )
-
-            httpJob = newScope.launch {
-                while (isActive && serverSocket?.isClosed == false) {
+                var ss: ServerSocket? = null
+                for (attempt in 0 until 5) {
                     try {
-                        val client = ss.accept()
-                        launch { handleHttpClient(client, ctx) }
+                        ss = ServerSocket().apply {
+                            reuseAddress = true
+                            bind(InetSocketAddress(DEFAULT_HTTP_PORT))
+                        }
+                        break
                     } catch (_: Exception) {
-                        if (serverSocket?.isClosed == true) break
+                        if (attempt < 4) try { Thread.sleep(60) } catch (_: InterruptedException) {}
                     }
                 }
-            }
+                if (ss == null) {
+                    ss = ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress(0))
+                    }
+                }
+                val boundServer = ss!!
+                serverSocket = boundServer
+                val boundPort = boundServer.localPort
 
-            if (ds != null) {
-                udpJob = newScope.launch {
-                    val buf = ByteArray(1024)
-                    while (isActive && udpSocket?.isClosed == false) {
+                var ds: DatagramSocket? = null
+                for (attempt in 0 until 4) {
+                    try {
+                        ds = DatagramSocket(null).apply {
+                            reuseAddress = true
+                            broadcast = true
+                            bind(InetSocketAddress(DISCOVERY_UDP_PORT))
+                        }
+                        break
+                    } catch (_: Exception) {
+                        if (attempt < 3) try { Thread.sleep(60) } catch (_: InterruptedException) {}
+                    }
+                }
+                val boundUdp = ds
+                udpSocket = boundUdp
+
+                try {
+                    val wm = ctx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                    @Suppress("DEPRECATION")
+                    wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Wave:PhoneShare")?.apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                } catch (_: Exception) {}
+
+                val newScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                scope = newScope
+                _state.value = PhoneShareState(
+                    active = true,
+                    code = code,
+                    port = boundPort,
+                    localIp = ip,
+                    deviceName = device,
+                    error = null
+                )
+
+                httpJob = newScope.launch {
+                    while (isActive && serverSocket?.isClosed == false) {
                         try {
-                            val packet = DatagramPacket(buf, buf.size)
-                            ds.receive(packet)
-                            val msg = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
-                            if (msg.startsWith("WAVE_DISCOVER_V1|")) {
-                                val candidate = msg.substringAfter("WAVE_DISCOVER_V1|").trim()
-                                val current = _state.value
-                                if (current.active && isCodeValid(candidate, current.code)) {
-                                    val reply = "WAVE_HERE_V1|${current.port}|${current.deviceName}".toByteArray(Charsets.UTF_8)
-                                    val out = DatagramPacket(reply, reply.size, packet.address, packet.port)
-                                    ds.send(out)
-                                }
-                            }
+                            val client = boundServer.accept()
+                            launch { handleHttpClient(client, ctx) }
                         } catch (_: Exception) {
-                            if (udpSocket?.isClosed == true) break
+                            if (serverSocket?.isClosed == true) break
                         }
                     }
                 }
+
+                if (boundUdp != null) {
+                    udpJob = newScope.launch {
+                        val buf = ByteArray(1024)
+                        while (isActive && udpSocket?.isClosed == false) {
+                            try {
+                                val packet = DatagramPacket(buf, buf.size)
+                                boundUdp.receive(packet)
+                                val msg = String(packet.data, 0, packet.length, Charsets.UTF_8).trim()
+                                if (msg.startsWith("WAVE_DISCOVER_V1|")) {
+                                    val candidate = msg.substringAfter("WAVE_DISCOVER_V1|").trim()
+                                    val current = _state.value
+                                    if (current.active && isCodeValid(candidate, current.code)) {
+                                        val reply = "WAVE_HERE_V1|${current.port}|${current.deviceName}".toByteArray(Charsets.UTF_8)
+                                        val out = DatagramPacket(reply, reply.size, packet.address, packet.port)
+                                        boundUdp.send(out)
+                                    }
+                                }
+                            } catch (_: Exception) {
+                                if (udpSocket?.isClosed == true) break
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                stopLocked()
+                _state.value = PhoneShareState(active = false, error = e.message ?: "Error")
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            stop()
-            _state.value = PhoneShareState(active = false, error = e.message ?: "Error")
         }
     }
 
     fun regenerateCode(context: Context) {
-        if (!_state.value.active) {
+        try { disconnectJob?.cancel() } catch (_: Exception) {}
+        disconnectJob = null
+        if (pendingPcDisconnect || !_state.value.active || serverSocket?.isClosed != false) {
+            pendingPcDisconnect = false
             start(context)
             return
         }
@@ -185,32 +215,46 @@ object PhoneShareServer {
     }
 
     fun disconnectPcAndStop() {
+        val myGen = serverGeneration.get()
         pendingPcDisconnect = true
         PcRemoteClient.wakeSync()
+        try { disconnectJob?.cancel() } catch (_: Exception) {}
         val s = scope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        s.launch {
+        disconnectJob = s.launch {
             kotlinx.coroutines.delay(450L)
-            PcRemoteClient.detachFromPc()
-            stop()
+            if (serverGeneration.get() == myGen) {
+                PcRemoteClient.detachFromPc()
+                stop()
+            }
         }
     }
 
     fun stop() {
-        try { httpJob?.cancel() } catch (_: Exception) {}
-        try { udpJob?.cancel() } catch (_: Exception) {}
-        httpJob = null
-        udpJob = null
+        synchronized(serverLock) {
+            stopLocked()
+        }
+    }
+
+    private fun stopLocked() {
+        serverGeneration.incrementAndGet()
+        pendingPcDisconnect = false
+        failedAttempts = 0
+        blockedUntilMs = 0L
+        try { disconnectJob?.cancel() } catch (_: Exception) {}
+        disconnectJob = null
         try { serverSocket?.close() } catch (_: Exception) {}
         try { udpSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         udpSocket = null
+        try { httpJob?.cancel() } catch (_: Exception) {}
+        try { udpJob?.cancel() } catch (_: Exception) {}
+        httpJob = null
+        udpJob = null
         try {
             if (wifiLock?.isHeld == true) wifiLock?.release()
         } catch (_: Exception) {}
         wifiLock = null
         scope = null
-        failedAttempts = 0
-        blockedUntilMs = 0L
         _state.value = PhoneShareState(active = false)
     }
 
@@ -395,11 +439,14 @@ object PhoneShareServer {
                         sendJson(out, 200, "OK", mapOf("ok" to true, "device" to current.deviceName))
                     }
                     path == "/disconnect" -> {
+                        val myGen = serverGeneration.get()
                         PcRemoteClient.detachFromPc()
                         sendJson(out, 200, "OK", mapOf("ok" to true))
                         scope?.launch {
                             kotlinx.coroutines.delay(150L)
-                            stop()
+                            if (serverGeneration.get() == myGen) {
+                                stop()
+                            }
                         }
                     }
                     path == "/remote-detach" -> {
