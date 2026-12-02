@@ -79,7 +79,8 @@ object PcRemoteClient {
         val total: Int,
         var done: Int = 0,
         var added: Int = 0,
-        var failed: Int = 0
+        var failed: Int = 0,
+        val playlistNames: MutableSet<String> = linkedSetOf()
     )
 
     private var pollJob: Job? = null
@@ -576,13 +577,24 @@ object PcRemoteClient {
                 _copyState.value = _copyState.value.copy(currentTitle = fileName)
             }
             if (!failedOnPc && tempFile != null && tempFile.exists() && tempFile.length() > 0L) {
-                val inserted = Repository.get(context).importLocalAudioToFolder(
+                val repo = Repository.get(context)
+                val inserted = repo.importLocalAudioToFolder(
                     destTreeUri = transfer.destTreeUri,
                     fileName = fileName,
                     mimeType = mimeType,
                     sourceFile = tempFile
                 )
-                importedOk = inserted != null
+                if (inserted != null) {
+                    importedOk = true
+                    if (inserted.id > 0L) {
+                        val matchedPlaylists = repo.addSongToMatchingFolderPlaylists(transfer.destTreeUri, inserted.id)
+                        if (matchedPlaylists.isNotEmpty()) {
+                            synchronized(transfer) {
+                                transfer.playlistNames.addAll(matchedPlaylists)
+                            }
+                        }
+                    }
+                }
             }
             val finishedMsg: String?
             synchronized(transfer) {
@@ -590,10 +602,15 @@ object PcRemoteClient {
                 transfer.done++
                 if (transfer.done >= transfer.total) {
                     activeTransfers.remove(transferId)
-                    finishedMsg = when {
+                    val baseMsg = when {
                         transfer.added == 1 && transfer.total == 1 -> I18n.t("copied_from_pc_one_ok")
                         transfer.added > 0 -> I18n.tf("copied_from_pc_ok", transfer.added)
                         else -> I18n.t("copied_from_pc_fail")
+                    }
+                    finishedMsg = if (transfer.added > 0 && transfer.playlistNames.isNotEmpty()) {
+                        "$baseMsg (+ ${transfer.playlistNames.joinToString(", ")})"
+                    } else {
+                        baseMsg
                     }
                     _copyState.value = PcCopyState(
                         inProgress = false,

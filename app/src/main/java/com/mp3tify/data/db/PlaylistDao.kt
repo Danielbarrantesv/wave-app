@@ -50,6 +50,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun getEntries(playlistId: Long): List<PlaylistSong>
 
+    @Query("SELECT songs.filePath FROM playlist_songs INNER JOIN songs ON songs.id = playlist_songs.songId WHERE playlist_songs.playlistId = :playlistId")
+    suspend fun getSongPaths(playlistId: Long): List<String>
+
     @Transaction
     suspend fun addSongsToPlaylist(playlistId: Long, songIds: List<Long>) {
         val existing = getEntries(playlistId)

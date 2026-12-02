@@ -491,7 +491,7 @@ class Repository private constructor(private val context: Context) {
                     } else rawName
                     // Crear playlist (dedup de nombre: si existe, append (2), (3), etc.)
                     val uniqueName = ensureUniquePlaylistName(capitalizedName)
-                    val playlistId = createPlaylist(uniqueName, description = "from-folder")
+                    val playlistId = createPlaylist(uniqueName, description = "from-folder", folderUri = subUri)
                     // Importar solo esta subcarpeta a la playlist recien creada
                     importFolderInternal(subUri, playlistId) { sp -> onProgress((85 + (((si * 100 + sp) * 15) / (sn * 100))).coerceIn(85, 100)) }
                 } catch (e: Exception) {
@@ -727,6 +727,98 @@ class Repository private constructor(private val context: Context) {
             e.printStackTrace()
             null
         }
+    }
+
+    private fun extractFolderId(uri: Uri): String? {
+        return try {
+            val docId = if (DocumentsContract.isDocumentUri(context, uri)) {
+                DocumentsContract.getDocumentId(uri)
+            } else {
+                DocumentsContract.getTreeDocumentId(uri)
+            }
+            docId?.trimEnd('/')?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            try {
+                DocumentsContract.getTreeDocumentId(uri)?.trimEnd('/')?.takeIf { it.isNotBlank() }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun extractParentFolderId(fileUriString: String): String? {
+        return try {
+            val docId = DocumentsContract.getDocumentId(Uri.parse(fileUriString))
+            val slashIdx = docId.lastIndexOf('/')
+            if (slashIdx > 0) {
+                docId.substring(0, slashIdx).trimEnd('/')
+            } else {
+                val colonIdx = docId.indexOf(':')
+                if (colonIdx >= 0) docId.substring(0, colonIdx + 1) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun matchesFolderId(destFolderId: String, candidateFolderId: String): Boolean {
+        return destFolderId.equals(candidateFolderId, ignoreCase = true) ||
+            destFolderId.startsWith("$candidateFolderId/", ignoreCase = true)
+    }
+
+    /**
+     * Si la carpeta destino corresponde a una o más listas de reproducción (por folderUri
+     * explícito o por carpeta de origen de sus canciones), agrega automáticamente la canción.
+     * Devuelve los nombres de las listas donde se agregó.
+     */
+    suspend fun addSongToMatchingFolderPlaylists(destTreeUri: Uri, songId: Long): List<String> = withContext(Dispatchers.IO) {
+        if (songId <= 0L) return@withContext emptyList()
+        val destFolderId = extractFolderId(destTreeUri) ?: return@withContext emptyList()
+        val destFolderName = try {
+            DocumentFile.fromTreeUri(context, destTreeUri)?.name
+        } catch (_: Exception) {
+            null
+        } ?: destFolderId.substringAfterLast('/').substringAfterLast(':')
+
+        val matchedNames = mutableListOf<String>()
+        try {
+            val playlists = playlistDao.getAll().filter { it.name != FAVORITES_NAME }
+            for (pl in playlists) {
+                var matched = false
+                if (!pl.folderUri.isNullOrBlank()) {
+                    val plFolderId = extractFolderId(Uri.parse(pl.folderUri))
+                    if (plFolderId != null && matchesFolderId(destFolderId, plFolderId)) {
+                        matched = true
+                    }
+                } else {
+                    val paths = playlistDao.getSongPaths(pl.id)
+                    val parentFolders = paths.mapNotNull { extractParentFolderId(it) }.distinct()
+                    if (pl.description == "from-folder") {
+                        matched = parentFolders.any { matchesFolderId(destFolderId, it) } ||
+                            (paths.isEmpty() && destFolderName.isNotBlank() && pl.name.equals(destFolderName, ignoreCase = true))
+                    } else if (paths.isNotEmpty()) {
+                        val allInDest = parentFolders.isNotEmpty() && parentFolders.all { matchesFolderId(destFolderId, it) }
+                        if (allInDest && (paths.size >= 2 || (destFolderName.isNotBlank() && pl.name.equals(destFolderName, ignoreCase = true)))) {
+                            matched = true
+                        }
+                    }
+                }
+
+                if (matched) {
+                    playlistDao.addSongsToPlaylist(pl.id, listOf(songId))
+                    if (pl.folderUri.isNullOrBlank() && (pl.description == "from-folder" || (destFolderName.isNotBlank() && pl.name.equals(destFolderName, ignoreCase = true)))) {
+                        playlistDao.update(pl.copy(folderUri = destTreeUri.toString(), updatedAt = System.currentTimeMillis()))
+                    }
+                    matchedNames.add(pl.name)
+                }
+            }
+            if (matchedNames.isNotEmpty()) {
+                notifyLibraryChanged()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        matchedNames.distinct()
     }
 
     /** Reads metadata + embedded art + fingerprint. Returns null if the file is rejected. */
