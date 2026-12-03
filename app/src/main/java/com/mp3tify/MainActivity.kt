@@ -40,6 +40,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -163,27 +169,31 @@ class MainActivity : ComponentActivity() {
         val metaPrefs = getSharedPreferences("mp3tify_meta", Context.MODE_PRIVATE)
         val recoveryCheckDone = metaPrefs.getBoolean("recovery_check_done", false)
         val languageSelectionDone = metaPrefs.getBoolean("language_selection_done", false)
+        val overlayPromptDone = metaPrefs.getBoolean("overlay_perm_prompted", false)
         setContent {
             val darkTheme by Preferences.darkThemeFlow.collectAsState(initial = true)
             val accentKey by Preferences.accentColorFlow.collectAsState(initial = "verde")
             val scope = rememberCoroutineScope()
             var showLanguageDialog by remember { mutableStateOf(false) }
             var showRecoveryDialog by remember { mutableStateOf(false) }
+            var showOverlayPermDialog by remember { mutableStateOf(false) }
             var languageDone by remember { mutableStateOf(languageSelectionDone) }
+            var recoveryDone by remember { mutableStateOf(recoveryCheckDone) }
             LaunchedEffect(darkTheme, accentKey) { val a = AccentColor.fromKey(accentKey); FloatingMiniPlayer.setTheme(darkTheme, (if (darkTheme) a.dark else a.light).toArgb()) }
 
             // CRITICAL FIX: mostrar diálogo de idioma PRIMERO en la primera instalación.
             LaunchedEffect(Unit) {
                 if (!languageDone) {
                     showLanguageDialog = true
-                } else if (!recoveryCheckDone) {
+                } else if (!recoveryDone) {
                     try {
                         val hasData = withContext(Dispatchers.IO) { Repository.get(applicationContext).hasUserData() }
                         if (hasData) showRecoveryDialog = true
-                        else metaPrefs.edit().putBoolean("recovery_check_done", true).apply()
+                        else { metaPrefs.edit().putBoolean("recovery_check_done", true).apply(); recoveryDone = true }
                     } catch (e: Exception) {
                         e.printStackTrace()
                         metaPrefs.edit().putBoolean("recovery_check_done", true).apply()
+                        recoveryDone = true
                     }
                 }
             }
@@ -191,14 +201,25 @@ class MainActivity : ComponentActivity() {
             // Cuando el diálogo de idioma se cierra (showLanguageDialog=false) y
             // languageDone pasa a true, verificar recovery si no se ha hecho.
             LaunchedEffect(languageDone) {
-                if (languageDone && !recoveryCheckDone && !showLanguageDialog) {
+                if (languageDone && !recoveryDone && !showLanguageDialog) {
                     try {
                         val hasData = withContext(Dispatchers.IO) { Repository.get(applicationContext).hasUserData() }
                         if (hasData) showRecoveryDialog = true
-                        else metaPrefs.edit().putBoolean("recovery_check_done", true).apply()
+                        else { metaPrefs.edit().putBoolean("recovery_check_done", true).apply(); recoveryDone = true }
                     } catch (e: Exception) {
                         e.printStackTrace()
                         metaPrefs.edit().putBoolean("recovery_check_done", true).apply()
+                        recoveryDone = true
+                    }
+                }
+            }
+
+            LaunchedEffect(languageDone, showLanguageDialog, recoveryDone, showRecoveryDialog) {
+                if (languageDone && !showLanguageDialog && recoveryDone && !showRecoveryDialog && !overlayPromptDone) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this@MainActivity)) {
+                        showOverlayPermDialog = true
+                    } else {
+                        metaPrefs.edit().putBoolean("overlay_perm_prompted", true).apply()
                     }
                 }
             }
@@ -212,16 +233,61 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.fillMaxSize().windowInsetsPadding(sideInsets)) { AppNav() }
                             if (isInPip) {
                                 val meta by PlaybackController.barMeta.collectAsState()
+                                val posMs by PlaybackController.positionMs.collectAsState()
                                 val song = meta.currentSong
-                                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.TopCenter) {
+                                val progress = if (meta.durationMs > 0L) (posMs.toFloat() / meta.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                                Column(
+                                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AlbumArt(song = song, size = 44.dp, modifier = Modifier.clip(RoundedCornerShape(8.dp)))
+                                        AlbumArt(song = song, size = 40.dp, modifier = Modifier.clip(RoundedCornerShape(8.dp)))
                                         Column(Modifier.weight(1f)) {
                                             Text(song?.displayTitle ?: t("app_name"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(song?.displayArtist ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
+                                    Box(
+                                        Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(2.dp))
+                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
+                                    ) {
+                                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.SkipPrevious, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+                                        Icon(if (meta.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                                        Icon(Icons.Filled.SkipNext, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+                                    }
                                 }
+                            }
+                            if (!isInPip && showOverlayPermDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showOverlayPermDialog = false; metaPrefs.edit().putBoolean("overlay_perm_prompted", true).apply() },
+                                    title = { Text(t("floating_player_perm_title")) },
+                                    text = { Text(t("floating_player_perm_msg")) },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            showOverlayPermDialog = false
+                                            metaPrefs.edit().putBoolean("overlay_perm_prompted", true).apply()
+                                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
+                                            } else {
+                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
+                                            }
+                                            try { startActivity(intent) } catch (_: Exception) {}
+                                        }) { Text(t("allow")) }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = {
+                                            showOverlayPermDialog = false
+                                            metaPrefs.edit().putBoolean("overlay_perm_prompted", true).apply()
+                                        }) { Text(t("cancel")) }
+                                    }
+                                )
                             }
                         }
                     }
@@ -263,16 +329,17 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!isInPip && showRecoveryDialog) {
                     AlertDialog(
-                        onDismissRequest = { showRecoveryDialog = false; metaPrefs.edit().putBoolean("recovery_check_done", true).apply() },
+                        onDismissRequest = { showRecoveryDialog = false; metaPrefs.edit().putBoolean("recovery_check_done", true).apply(); recoveryDone = true },
                         title = { Text(t("recovery_title")) },
                         text = { Text(t("recovery_message")) },
-                        confirmButton = { TextButton(onClick = { showRecoveryDialog = false; metaPrefs.edit().putBoolean("recovery_check_done", true).apply() }) { Text(t("recovery_keep")) } },
+                        confirmButton = { TextButton(onClick = { showRecoveryDialog = false; metaPrefs.edit().putBoolean("recovery_check_done", true).apply(); recoveryDone = true }) { Text(t("recovery_keep")) } },
                         dismissButton = {
                             TextButton(onClick = {
                                 showRecoveryDialog = false
                                 lifecycleScope.launch {
                                     try { withContext(Dispatchers.IO) { Repository.get(applicationContext).wipeAllUserData() } } catch (e: Exception) { e.printStackTrace() }
                                     metaPrefs.edit().putBoolean("recovery_check_done", true).apply()
+                                    recoveryDone = true
                                 }
                             }) { Text(t("recovery_wipe")) }
                         }

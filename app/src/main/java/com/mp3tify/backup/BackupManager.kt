@@ -189,6 +189,12 @@ object BackupManager {
             val existingFps = existing.mapNotNull { it.fingerprint }.toHashSet()
             val idMap = mutableMapOf<Long, Long>()
 
+            // Ensure protected "Favoritos" playlist exists before merging
+            repo.ensureDefaultPlaylists()
+            val favPl = repo.allPlaylists().firstOrNull {
+                it.name.equals(Repository.FAVORITES_NAME, ignoreCase = true)
+            }
+
             // Songs (70% del progreso)
             val totalSongs = backup.songs.size.coerceAtLeast(1)
             backup.songs.forEachIndexed { idx, s ->
@@ -204,34 +210,51 @@ object BackupManager {
                 } else {
                     val match = existing.find { it.filePath == s.filePath }
                         ?: existing.find { it.fingerprint != null && it.fingerprint == s.fingerprint }
-                    if (match != null) idMap[s.id] = match.id
+                    if (match != null) {
+                        idMap[s.id] = match.id
+                        if (s.isFavorite && !match.isFavorite) {
+                            repo.setFavorite(match.id, true)
+                        }
+                    }
                 }
                 onProgress(((idx + 1) * 70) / totalSongs)
             }
 
-            // Playlists (30% del progreso) — never overwrite; rename on collision
+            // Playlists (30% del progreso) — merge "Favoritos" directly, rename other collisions
             val existingNames = repo.allPlaylists().map { it.name }.toHashSet()
             val totalPlaylists = backup.playlists.size.coerceAtLeast(1)
             backup.playlists.forEachIndexed { idx, pl ->
-                val name = if (existingNames.contains(pl.name)) "${pl.name} (restaurada)" else pl.name
-                existingNames.add(name)
-                val newPlId = repo.createPlaylist(name, pl.description, pl.folderUri)
-                if (newPlId > 0) {
-                    val songIds = backup.playlistSongs
-                        .filter { it.playlistId == pl.id }
-                        .sortedBy { it.position }
-                        .mapNotNull { idMap[it.songId] }
-                    if (songIds.isNotEmpty()) repo.addSongsToPlaylist(newPlId, songIds)
+                val trimmed = pl.name.trim()
+                val isFavorites = trimmed.equals(Repository.FAVORITES_NAME, ignoreCase = true) ||
+                    trimmed.equals("Favorites", ignoreCase = true)
+                val songIds = backup.playlistSongs
+                    .filter { it.playlistId == pl.id }
+                    .sortedBy { it.position }
+                    .mapNotNull { idMap[it.songId] }
+                if (isFavorites) {
+                    if (favPl != null && songIds.isNotEmpty()) {
+                        repo.addSongsToPlaylist(favPl.id, songIds)
+                        songIds.forEach { sid -> repo.setFavorite(sid, true) }
+                    }
+                } else {
+                    val name = if (existingNames.contains(pl.name)) "${pl.name} (restaurada)" else pl.name
+                    existingNames.add(name)
+                    val newPlId = repo.createPlaylist(name, pl.description, pl.folderUri)
+                    if (newPlId > 0 && songIds.isNotEmpty()) {
+                        repo.addSongsToPlaylist(newPlId, songIds)
+                    }
                 }
                 onProgress(70 + (((idx + 1) * 30) / totalPlaylists))
             }
 
-            // Sync favorites into the protected "Favoritos" playlist if present.
+            // Sync songs flagged isFavorite into the protected "Favoritos" playlist.
             try {
-                val favPl = repo.allPlaylists().firstOrNull { it.name == Repository.FAVORITES_NAME }
                 if (favPl != null) {
                     val favIds = backup.songs.filter { it.isFavorite }.mapNotNull { idMap[it.id] }
-                    if (favIds.isNotEmpty()) repo.addSongsToPlaylist(favPl.id, favIds)
+                    if (favIds.isNotEmpty()) {
+                        repo.addSongsToPlaylist(favPl.id, favIds)
+                        favIds.forEach { sid -> repo.setFavorite(sid, true) }
+                    }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()

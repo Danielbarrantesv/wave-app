@@ -76,7 +76,7 @@ object FloatingMiniPlayer {
             elevation = dpF(10)
         }
         val topRow = LinearLayout(appCtx).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.VISIBLE
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(24)).apply { bottomMargin = dp(4) }
         }
         fun topBtn(iconRes: Int, onClick: () -> Unit): ImageButton = ImageButton(appCtx).apply {
@@ -160,11 +160,7 @@ object FloatingMiniPlayer {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragging) {
-                        hideActionsJob?.cancel()
-                        if (topRow.visibility == View.VISIBLE) topRow.visibility = View.GONE
-                        else { topRow.visibility = View.VISIBLE; hideActionsJob = scope.launch { delay(3500); topRow.visibility = View.GONE } }
-                    }
+                    topRow.visibility = View.VISIBLE
                     true
                 }
                 else -> false

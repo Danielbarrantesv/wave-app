@@ -23,9 +23,20 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +88,7 @@ import java.io.File
 fun LyricsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val state by PlaybackController.state.collectAsState()
+    val barMeta by PlaybackController.barMeta.collectAsState()
     val current = state.playlist.getOrNull(state.currentWindow)
 
     var loading by remember { mutableStateOf(false) }
@@ -223,22 +235,11 @@ fun LyricsScreen(onBack: () -> Unit) {
                         }
                     }
                     notAvailable -> {
-                        Column(
-                            Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                Icons.Filled.MusicOff,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                            Text(
-                                t("lyrics_not_available"),
-                                color = Color.White.copy(alpha = 0.7f)
-                            )
-                        }
+                        NoLyricsCircularWave(
+                            isPlaying = barMeta.isPlaying,
+                            label = t("lyrics_not_available"),
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                     lyrics != null -> {
                         key(current?.id) {
@@ -276,5 +277,135 @@ fun LyricsScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun NoLyricsCircularWave(
+    isPlaying: Boolean,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    var timeSec by remember { mutableStateOf(0f) }
+    var energy by remember { mutableStateOf(if (isPlaying) 1f else 0.16f) }
+
+    LaunchedEffect(isPlaying) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L) {
+                    val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val target = if (isPlaying) 1f else 0.16f
+                    energy += (target - energy) * (dt * 6f).coerceIn(0f, 1f)
+                    timeSec += dt * (0.45f + 0.95f * energy)
+                }
+                lastNs = frameNs
+            }
+        }
+    }
+
+    Box(modifier = modifier.padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.size(300.dp)) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val baseR = size.minDimension * 0.31f
+            val hueBase = (timeSec * 38f) % 360f
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.hsv(hueBase, 0.80f, 0.95f, alpha = 0.12f * energy + 0.05f),
+                        Color.hsv((hueBase + 120f) % 360f, 0.80f, 0.90f, alpha = 0.05f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = size.minDimension * 0.48f
+                ),
+                center = Offset(cx, cy),
+                radius = size.minDimension * 0.48f
+            )
+
+            val barCount = 64
+            val maxBarLen = size.minDimension * 0.13f
+            for (i in 0 until barCount) {
+                val angle = (i.toFloat() / barCount) * (2.0 * PI).toFloat() - (PI / 2.0).toFloat()
+                val n1 = sin(i * 0.38f + timeSec * 4.8f)
+                val n2 = cos(i * 0.21f - timeSec * 3.1f)
+                val n3 = sin(i * 0.65f + timeSec * 6.4f)
+                val pulse = 0.5f + 0.5f * sin(timeSec * 3.4f)
+                val mag = ((0.22f + 0.45f * kotlin.math.abs(n1 * 0.55f + n2 * 0.30f + n3 * 0.15f)) * (0.65f + 0.55f * pulse)) * energy
+                val rIn = baseR + 14.dp.toPx()
+                val rOut = rIn + (4.dp.toPx() + maxBarLen * mag)
+                val cosA = cos(angle)
+                val sinA = sin(angle)
+                val barHue = (hueBase + i * (360f / barCount)) % 360f
+                drawLine(
+                    color = Color.hsv(barHue, 0.90f, 1.0f, alpha = 0.72f + 0.22f * energy),
+                    start = Offset(cx + cosA * rIn, cy + sinA * rIn),
+                    end = Offset(cx + cosA * rOut, cy + sinA * rOut),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            val steps = 120
+            for (layer in 0 until 3) {
+                val path = Path()
+                val layerHue = (hueBase + layer * 62f) % 360f
+                val freq1 = 5 + layer * 2
+                val freq2 = 8 - layer
+                val speed1 = 2.5f + layer * 0.9f
+                val speed2 = 3.2f + layer * 0.7f
+                val beat = 0.6f + 0.4f * sin(timeSec * 3.8f + layer * 0.8f)
+
+                for (step in 0..steps) {
+                    val theta = (step.toFloat() / steps) * (2.0 * PI).toFloat()
+                    val w = (
+                        sin(theta * freq1 + timeSec * speed1) * (8.dp.toPx() * beat) +
+                            cos(theta * freq2 - timeSec * speed2) * (5.dp.toPx() * beat)
+                        ) * energy
+                    val r = baseR + (layer - 1) * 4.dp.toPx() + w
+                    val x = cx + cos(theta) * r
+                    val y = cy + sin(theta) * r
+                    if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+
+                val ringBrush = Brush.sweepGradient(
+                    colors = listOf(
+                        Color.hsv(layerHue, 0.90f, 1.0f, alpha = 0.85f),
+                        Color.hsv((layerHue + 90f) % 360f, 0.90f, 1.0f, alpha = 0.85f),
+                        Color.hsv((layerHue + 180f) % 360f, 0.90f, 1.0f, alpha = 0.85f),
+                        Color.hsv((layerHue + 270f) % 360f, 0.90f, 1.0f, alpha = 0.85f),
+                        Color.hsv(layerHue, 0.90f, 1.0f, alpha = 0.85f)
+                    ),
+                    center = Offset(cx, cy)
+                )
+
+                drawPath(
+                    path = path,
+                    brush = ringBrush,
+                    style = Stroke(width = 7.dp.toPx()),
+                    alpha = 0.20f
+                )
+                drawPath(
+                    path = path,
+                    brush = ringBrush,
+                    style = Stroke(width = 2.4.dp.toPx()),
+                    alpha = 0.90f
+                )
+            }
+        }
+
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            lineHeight = 20.sp,
+            modifier = Modifier.widthIn(max = 165.dp)
+        )
     }
 }

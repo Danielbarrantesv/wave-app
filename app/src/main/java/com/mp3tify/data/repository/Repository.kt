@@ -149,6 +149,20 @@ class Repository private constructor(private val context: Context) {
      * CRITICAL: try/catch ONLY — this must NEVER wipe the database.
      * Also syncs the toggle to the special "Favoritos" playlist.
      */
+    suspend fun setFavorite(songId: Long, fav: Boolean) {
+        try {
+            songDao.setFavorite(songId, fav)
+            val favPl = playlistDao.getByName(FAVORITES_NAME)
+            if (favPl != null) {
+                if (fav) playlistDao.addSongsToPlaylist(favPl.id, listOf(songId))
+                else playlistDao.removeSong(favPl.id, songId)
+            }
+            notifyLibraryChanged()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
     suspend fun toggleFavorite(song: Song) {
         try {
             val newState = !song.isFavorite
