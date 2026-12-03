@@ -1,7 +1,11 @@
 package com.mp3tify.remote
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
+import android.util.Size
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.OpenableColumns
@@ -67,6 +71,10 @@ object PhoneShareServer {
     private var disconnectJob: Job? = null
 
     @Volatile private var failedAttempts = 0
+    private val artCache = object : LruCache<Long, ByteArray>(16 * 1024 * 1024) {
+        override fun sizeOf(key: Long, value: ByteArray): Int = value.size
+    }
+    private val noArtIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     @Volatile private var blockedUntilMs = 0L
 
     fun start(context: Context) {
@@ -101,7 +109,7 @@ object PhoneShareServer {
                     try {
                         ss = ServerSocket().apply {
                             reuseAddress = true
-                            bind(InetSocketAddress(DEFAULT_HTTP_PORT))
+                            bind(InetSocketAddress(DEFAULT_HTTP_PORT), 256)
                         }
                         break
                     } catch (_: Exception) {
@@ -111,7 +119,7 @@ object PhoneShareServer {
                 if (ss == null) {
                     ss = ServerSocket().apply {
                         reuseAddress = true
-                        bind(InetSocketAddress(0))
+                        bind(InetSocketAddress(0), 256)
                     }
                 }
                 val boundServer = ss!!
@@ -255,6 +263,8 @@ object PhoneShareServer {
         } catch (_: Exception) {}
         wifiLock = null
         scope = null
+        try { artCache.evictAll() } catch (_: Exception) {}
+        noArtIds.clear()
         _state.value = PhoneShareState(active = false)
     }
 
@@ -530,6 +540,8 @@ object PhoneShareServer {
                                     } catch (_: Exception) {}
                                 }
 
+                                artCache.remove(songId)
+                                noArtIds.remove(songId)
                                 val updated = runBlocking {
                                     repo.updateSongInfoFromPc(songId, newTitle, newArtist, newAlbum, newGenre, finalArtUri)
                                 }
@@ -577,7 +589,7 @@ object PhoneShareServer {
                                 "dateAddedSec" to s.dateAddedSec,
                                 "isFavorite" to s.isFavorite,
                                 "genre" to s.genre,
-                                "hasArt" to !s.artUri.isNullOrBlank(),
+                                "hasArt" to (!s.artUri.isNullOrBlank() || !s.filePath.isNullOrBlank()),
                                 "ext" to ext
                             )
                         }
@@ -600,7 +612,7 @@ object PhoneShareServer {
                         val idPart = path.removePrefix("/art/").substringBefore('.')
                         val songId = idPart.toLongOrNull()
                         val song = if (songId != null) runBlocking { repo.songById(songId) } else null
-                        val bytes = if (song != null) readArtBytes(context, song.artUri) else null
+                        val bytes = if (song != null) readArtBytes(context, song) else null
                         if (bytes == null || bytes.isEmpty()) {
                             sendStatus(out, 404, "Not Found", "text/plain", ByteArray(0), headOnly = method == "HEAD")
                         } else {
@@ -625,15 +637,80 @@ object PhoneShareServer {
         }
     }
 
-    private fun readArtBytes(context: Context, artUri: String?): ByteArray? {
-        if (artUri.isNullOrBlank()) return null
-        return try {
-            if (artUri.startsWith("content://")) {
-                context.contentResolver.openInputStream(Uri.parse(artUri))?.use { it.readBytes() }
-            } else {
-                val f = File(artUri.removePrefix("file://"))
-                if (f.exists() && f.isFile) f.readBytes() else null
+    private fun readArtBytes(context: Context, song: Song): ByteArray? {
+        artCache.get(song.id)?.let { return it }
+        if (noArtIds.contains(song.id)) return null
+
+        var bytes: ByteArray? = null
+        val artUri = song.artUri
+        if (!artUri.isNullOrBlank()) {
+            bytes = try {
+                if (artUri.startsWith("content://")) {
+                    val uri = Uri.parse(artUri)
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            bitmapToJpegBytes(context.contentResolver.loadThumbnail(uri, Size(512, 512), null))
+                        } else null
+                } else {
+                    val f = File(artUri.removePrefix("file://"))
+                    if (f.exists() && f.isFile) f.readBytes() else null
+                }
+            } catch (_: Exception) {
+                if (artUri.startsWith("content://") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        bitmapToJpegBytes(context.contentResolver.loadThumbnail(Uri.parse(artUri), Size(512, 512), null))
+                    } catch (_: Exception) { null }
+                } else null
             }
+        }
+
+        if ((bytes == null || bytes.isEmpty()) && song.filePath.isNotBlank()) {
+            bytes = try {
+                val mmr = MediaMetadataRetriever()
+                try {
+                    if (song.filePath.startsWith("content://")) {
+                        mmr.setDataSource(context, Uri.parse(song.filePath))
+                        mmr.embeddedPicture
+                    } else {
+                        val fp = song.filePath.removePrefix("file://")
+                        if (File(fp).exists()) {
+                            mmr.setDataSource(fp)
+                            mmr.embeddedPicture
+                        } else null
+                    }
+                } finally {
+                    try { mmr.release() } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        if ((bytes == null || bytes.isEmpty()) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && song.filePath.startsWith("content://")) {
+            bytes = try {
+                bitmapToJpegBytes(context.contentResolver.loadThumbnail(Uri.parse(song.filePath), Size(512, 512), null))
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        if (bytes != null && bytes.isNotEmpty()) {
+            if (bytes.size <= 2 * 1024 * 1024) {
+                artCache.put(song.id, bytes)
+            }
+            return bytes
+        }
+        noArtIds.add(song.id)
+        return null
+    }
+
+    private fun bitmapToJpegBytes(bmp: Bitmap?): ByteArray? {
+        if (bmp == null) return null
+        return try {
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+            if (!bmp.isRecycled) bmp.recycle()
+            baos.toByteArray().takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             null
         }
@@ -660,7 +737,9 @@ object PhoneShareServer {
                     append("Content-Length: ").append(len).append("\r\n")
                     append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(totalSize).append("\r\n")
                     append("Accept-Ranges: bytes\r\n")
-                    append("Connection: close\r\n\r\n")
+                    append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Private-Network: true\r\n")
+            append("Connection: close\r\n\r\n")
                 }
                 out.write(hdr.toByteArray(Charsets.US_ASCII))
                 if (!headOnly && len > 0) {
