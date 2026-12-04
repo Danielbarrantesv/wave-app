@@ -97,6 +97,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -369,7 +372,7 @@ fun LibraryScreen(
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surfaceVariant, 0.58f)
                     ),
                     windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
                 )
@@ -499,32 +502,90 @@ fun LibraryScreen(
 
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (isLandscape) {
-                        // Panel izquierdo: playlists en vertical (scroll independiente)
-                        LazyColumn(
+                        val sidePanelBg = lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surfaceVariant, 0.38f)
+                        val playlistChunks = remember(sortedPlaylists) { sortedPlaylists.chunked(2) }
+                        Row(
                             modifier = Modifier
-                                .weight(0.25f)
+                                .weight(0.32f)
                                 .fillMaxHeight()
-                                .padding(end = 4.dp)
+                                .background(sidePanelBg)
                         ) {
-                            item {
-                                Text(
-                                    t("your_lists"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(16.dp, 16.dp, 8.dp, 8.dp)
-                                )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentPadding = PaddingValues(bottom = 96.dp)
+                            ) {
+                                item {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            t("your_lists"),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { showNewPlaylistDialog = true },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Add,
+                                                contentDescription = t("create_list"),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (sortedPlaylists.isEmpty()) {
+                                    item {
+                                        Text(
+                                            t("no_lists_yet"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                } else {
+                                    items(playlistChunks, key = { grp -> "side_pl_row_${grp.first().id}" }) { grp ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            grp.forEach { pl ->
+                                                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                                                    PlaylistCard(
+                                                        playlist = pl,
+                                                        isPlaying = playingPlaylistIds.contains(pl.id),
+                                                        onClick = { onOpenPlaylist(pl.id) },
+                                                        cardSize = 84.dp
+                                                    )
+                                                }
+                                            }
+                                            if (grp.size == 1) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            items(sortedPlaylists, key = { "side_pl_${it.id}" }) { pl ->
-                                PlaylistCard(
-                                    playlist = pl,
-                                    isPlaying = playingPlaylistIds.contains(pl.id),
-                                    onClick = { onOpenPlaylist(pl.id) }
-                                )
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                            )
                         }
                     }
                     // Panel derecho (o único en portrait): contenido actual
-                    Box(modifier = (if (isLandscape) Modifier.weight(0.75f) else Modifier.weight(1f)).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    Box(modifier = (if (isLandscape) Modifier.weight(0.68f) else Modifier.weight(1f)).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     ScrollbarLazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         state = scrollState,
@@ -570,8 +631,9 @@ fun LibraryScreen(
                         LazyRow(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
+                                .padding(vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(recentlyPlayed, key = { "rp_${it.id}" }) { song ->
                                 RecentlyPlayedCard(
@@ -586,61 +648,56 @@ fun LibraryScreen(
                     }
                 }
 
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            t("your_lists"),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        // Botón "+" con texto "Crear lista" (#6)
-                        TextButton(onClick = { showNewPlaylistDialog = true }) {
-                            Icon(
-                                Icons.Filled.Add,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(t("create_list"))
-                        }
-                    }
-                }
-
-                if (playlists.isEmpty()) {
+                if (!isLandscape) {
                     item {
-                        Text(
-                            t("no_lists_yet"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    // CRITICAL (v2.5.14 UI): el usuario pidió que las listas salgan
-                    // como un slider horizontal (carrusel deslizable), no como grid
-                    // vertical de 2 columnas. Volvemos a LazyRow — cada PlaylistCard
-                    // se muestra una al lado de la otra, scroll horizontal para ver
-                    // más. Favoritos queda primero (sortedPlaylists) y el marcado de
-                    // playlist sonando (isPlaying) se mantiene.
-                    item {
-                        LazyRow(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp)
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            items(sortedPlaylists, key = { "pl_${it.id}" }) { pl ->
-                                PlaylistCard(
-                                    playlist = pl,
-                                    isPlaying = playingPlaylistIds.contains(pl.id),
-                                    onClick = { onOpenPlaylist(pl.id) }
+                            Text(
+                                t("your_lists"),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { showNewPlaylistDialog = true }) {
+                                Icon(
+                                    Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
+                                Spacer(Modifier.width(6.dp))
+                                Text(t("create_list"))
+                            }
+                        }
+                    }
+
+                    if (playlists.isEmpty()) {
+                        item {
+                            Text(
+                                t("no_lists_yet"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else {
+                        item {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp)
+                            ) {
+                                items(sortedPlaylists, key = { "pl_${it.id}" }) { pl ->
+                                    PlaylistCard(
+                                        playlist = pl,
+                                        isPlaying = playingPlaylistIds.contains(pl.id),
+                                        onClick = { onOpenPlaylist(pl.id) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -674,8 +731,9 @@ fun LibraryScreen(
                         LazyRow(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+                                .padding(vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             val currentArtist = songs.firstOrNull { it.id == currentSongId }?.displayArtist
                             items(artistsWithMultiple, key = { "art_${it.name}" }) { artist ->
@@ -694,6 +752,25 @@ fun LibraryScreen(
                 // para limpiar la home: solo header + escuchadas recientemente +
                 // tus listas + artistas.
                 if (libraryExpanded) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                t("songs"),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                tf("songs_count", songs.size),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     if (songs.isEmpty()) {
                         item {
                             EmptyStateCard(onAddMusic = { showAddMusicDialog = true })
@@ -703,7 +780,7 @@ fun LibraryScreen(
                         if (viewMode == ViewMode.GRID) {
                             items(songChunks, key = { group -> "grid_${group.first().id}" }) { group ->
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     group.forEach { song ->
@@ -1134,7 +1211,7 @@ private fun LibraryHeaderRow(
         tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .clickable { onToggleExpanded() }
     ) {
         Row(
@@ -1266,7 +1343,17 @@ private fun RecentlyPlayedCard(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        AlbumArt(song = song, size = 112.dp)
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.size(112.dp)
+        ) {
+            AlbumArt(
+                song = song,
+                size = 112.dp,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp))
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             song.displayTitle,
@@ -1342,10 +1429,8 @@ private fun CollageHeader(
 private fun PlaylistCard(
     playlist: Playlist,
     onClick: () -> Unit,
-    // CRITICAL (v2.5.13 UI): true si esta playlist contiene la canción actualmente
-    // sonando. Aplica borde 2px en la portada + ▷ delante del nombre + nombre en
-    // color primario para indicar visualmente qué playlist(s) está(n) sonando.
-    isPlaying: Boolean = false
+    isPlaying: Boolean = false,
+    cardSize: Dp = 120.dp
 ) {
     val context = LocalContext.current
     val playlistRepo = remember { Repository.get(context) }
@@ -1357,7 +1442,7 @@ private fun PlaylistCard(
 
     Column(
         modifier = Modifier
-            .width(120.dp)
+            .width(cardSize)
             .clickable { onClick() },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1365,11 +1450,8 @@ private fun PlaylistCard(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                // CRITICAL (v2.5.13 UI): borde de 2dp del color primario cuando esta
-                // playlist está sonando. Aplica al Surface que contiene la portada
-                // (favoritos con corazón, o collage de discos).
                 modifier = Modifier
-                    .size(120.dp)
+                    .size(cardSize)
                     .then(
                         if (isPlaying) Modifier.border(
                             width = 2.dp,
@@ -1379,8 +1461,6 @@ private fun PlaylistCard(
                     )
             ) {
                 if (isFavorites) {
-                    // CRITICAL (#5 Favoritos): la portada de Favoritos es un corazón
-                    // gigante del tamaño del cuadro, no el collage de discos.
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
@@ -1389,11 +1469,11 @@ private fun PlaylistCard(
                             Icons.Filled.Favorite,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(72.dp)
+                            modifier = Modifier.size(cardSize * 0.6f)
                         )
                     }
                 } else {
-                    CollageCover(songs = songs, seed = playlist.id, size = 120.dp)
+                    CollageCover(songs = songs, seed = playlist.id, size = cardSize)
                 }
             }
             // Pequeño badge corazón en esquina solo si NO es Favoritos (el corazón
