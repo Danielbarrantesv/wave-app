@@ -140,6 +140,7 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenPlaylist: (Long) -> Unit,
+    onOpenArtist: (String) -> Unit,
     onOpenDriveMode: () -> Unit
 ) {
     val context = LocalContext.current
@@ -676,17 +677,12 @@ fun LibraryScreen(
                                 .padding(horizontal = 12.dp, vertical = 4.dp),
                             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
                         ) {
+                            val currentArtist = songs.firstOrNull { it.id == currentSongId }?.displayArtist
                             items(artistsWithMultiple, key = { "art_${it.name}" }) { artist ->
                                 ArtistCard(
                                     artist = artist,
-                                    onClick = {
-                                        // Tap: reproduce todas las canciones del artista
-                                        vm.playArtist(artist, shuffle = false)
-                                    },
-                                    onShuffleClick = {
-                                        // Botón de shuffle dedicado en la card
-                                        vm.playArtist(artist, shuffle = true)
-                                    }
+                                    isPlaying = currentArtist != null && currentArtist == artist.name,
+                                    onClick = { onOpenArtist(artist.name) }
                                 )
                             }
                         }
@@ -1683,7 +1679,7 @@ private fun EditSongInfoDialog(
 private fun ArtistCard(
     artist: Repository.ArtistWithSongs,
     onClick: () -> Unit,
-    onShuffleClick: () -> Unit
+    isPlaying: Boolean = false
 ) {
     Column(
         modifier = Modifier
@@ -1691,59 +1687,62 @@ private fun ArtistCard(
             .clickable { onClick() },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.size(120.dp)
-            ) {
-                // Usar la primera canción con portada como imagen; si no, icono Person.
-                val songWithArt = artist.songs.firstOrNull { !it.artUri.isNullOrBlank() }
-                if (songWithArt != null) {
-                    AlbumArt(song = songWithArt, size = 120.dp)
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Filled.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(48.dp)
-                        )
-                    }
-                }
-            }
-            // Botón shuffle overlay (esquina inferior derecha)
-            Surface(
-                shape = androidx.compose.foundation.shape.CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .size(32.dp)
-                    .clickable { onShuffleClick() }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .size(120.dp)
+                .then(
+                    if (isPlaying) Modifier.border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(12.dp)
+                    ) else Modifier
+                )
+        ) {
+            val songWithArt = artist.songs.firstOrNull { !it.artUri.isNullOrBlank() }
+            if (songWithArt != null) {
+                AlbumArt(song = songWithArt, size = 120.dp)
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
-                        Icons.Filled.Shuffle,
-                        contentDescription = t("shuffle"),
-                        tint = androidx.compose.ui.graphics.Color.Black,
-                        modifier = Modifier.size(18.dp)
+                        Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(48.dp)
                     )
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            artist.name,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isPlaying) {
+                Text(
+                    "\u25B7",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp)
+                )
+                Spacer(Modifier.width(2.dp))
+            }
+            Text(
+                artist.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                color = if (isPlaying) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Normal
+            )
+        }
         Text(
             tf("songs_count", artist.songs.size),
             style = MaterialTheme.typography.bodySmall,

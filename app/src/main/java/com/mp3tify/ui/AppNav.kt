@@ -1,11 +1,13 @@
 package com.mp3tify.ui
 
+import android.util.Base64
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mp3tify.ui.screens.artist.ArtistScreen
 import com.mp3tify.ui.screens.drive.DriveModeScreen
 import com.mp3tify.ui.screens.equalizer.EqualizerScreen
 import com.mp3tify.ui.screens.library.LibraryScreen
@@ -27,7 +29,24 @@ object Routes {
     const val DRIVE = "drive"
     const val PLAYLIST = "playlist/{playlistId}"
 
+    const val ARTIST = "artist/{artistArg}"
+
     fun playlist(id: Long): String = "playlist/$id"
+    fun artist(name: String): String {
+        val encoded = Base64.encodeToString(
+            name.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        return "artist/$encoded"
+    }
+    fun decodeArtist(encoded: String): String = try {
+        String(
+            Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING),
+            Charsets.UTF_8
+        )
+    } catch (_: Exception) {
+        encoded
+    }
 }
 
 @Composable
@@ -40,6 +59,7 @@ fun AppNav() {
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) },
                 onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) },
                 onOpenPlaylist = { id -> nav.navigate(Routes.playlist(id)) },
+                onOpenArtist = { name -> nav.navigate(Routes.artist(name)) },
                 onOpenDriveMode = { nav.navigate(Routes.DRIVE) }
             )
         }
@@ -83,6 +103,17 @@ fun AppNav() {
             val playlistId = backStackEntry.arguments?.getLong("playlistId") ?: 0L
             PlaylistScreen(
                 playlistId = playlistId,
+                onBack = { nav.popBackStack() },
+                onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) }
+            )
+        }
+        composable(
+            route = Routes.ARTIST,
+            arguments = listOf(navArgument("artistArg") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val encoded = backStackEntry.arguments?.getString("artistArg") ?: ""
+            ArtistScreen(
+                artistName = Routes.decodeArtist(encoded),
                 onBack = { nav.popBackStack() },
                 onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) }
             )
