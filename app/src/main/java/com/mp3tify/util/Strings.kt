@@ -236,7 +236,26 @@ object Strings {
         "copied_from_pc_one_ok" to "Canción copiada al celular",
         "copied_from_pc_fail" to "No se pudo copiar la canción",
         "pc_source_phone" to "Cel",
-        "pc_source_pc" to "PC"
+        "pc_source_pc" to "PC",
+        "ai_playlist_btn" to "IA Mix",
+        "ai_playlist_title" to "Asistente IA de playlists",
+        "ai_playlist_prompt_hint" to "Ej: música tranquila para manejar de noche…",
+        "ai_playlist_generate" to "Generar",
+        "ai_playlist_regenerate" to "Mezclar",
+        "ai_playlist_save" to "Guardar lista",
+        "ai_playlist_saved" to "Playlist \"%1\$s\" creada",
+        "ai_playlist_empty_library" to "Carga primero algunas canciones para que la IA pueda recomendar listas.",
+        "ai_playlist_no_matches" to "No se encontraron canciones para esa descripción.",
+        "ai_preset_for_you" to "Para ti",
+        "ai_preset_drive" to "Para el carro",
+        "ai_preset_chill" to "Relajado",
+        "ai_preset_energy" to "Energía",
+        "ai_preset_discover" to "Olvidadas",
+        "ai_preset_similar" to "Similar a esta",
+        "ai_playlist_name_label" to "Nombre de la lista",
+        "drive_rewinding" to "Retrocediendo",
+        "drive_forwarding" to "Adelantando",
+        "drive_hold_hint" to "Toca para cambiar · Mantén presionado para adelantar o retroceder"
     )
 
     // ------------------------------------------------------------------
@@ -455,7 +474,26 @@ object Strings {
         "copied_from_pc_one_ok" to "Song copied to phone",
         "copied_from_pc_fail" to "Could not copy song",
         "pc_source_phone" to "Phone",
-        "pc_source_pc" to "PC"
+        "pc_source_pc" to "PC",
+        "ai_playlist_btn" to "AI Mix",
+        "ai_playlist_title" to "AI Playlist Assistant",
+        "ai_playlist_prompt_hint" to "E.g. chill music for driving at night…",
+        "ai_playlist_generate" to "Generate",
+        "ai_playlist_regenerate" to "Remix",
+        "ai_playlist_save" to "Save list",
+        "ai_playlist_saved" to "Playlist \"%1\$s\" created",
+        "ai_playlist_empty_library" to "Load some songs first so the AI can recommend playlists.",
+        "ai_playlist_no_matches" to "No songs matched that description.",
+        "ai_preset_for_you" to "For you",
+        "ai_preset_drive" to "Driving",
+        "ai_preset_chill" to "Chill",
+        "ai_preset_energy" to "Energy",
+        "ai_preset_discover" to "Forgotten",
+        "ai_preset_similar" to "Similar track",
+        "ai_playlist_name_label" to "Playlist name",
+        "drive_rewinding" to "Rewinding",
+        "drive_forwarding" to "Fast-forwarding",
+        "drive_hold_hint" to "Tap to skip · Hold to rewind or fast-forward"
     )
 
     // ------------------------------------------------------------------
@@ -674,7 +712,26 @@ object Strings {
         "copied_from_pc_one_ok" to "曲をスマホにコピーしました",
         "copied_from_pc_fail" to "曲をコピーできませんでした",
         "pc_source_phone" to "スマホ",
-        "pc_source_pc" to "PC"
+        "pc_source_pc" to "PC",
+        "ai_playlist_btn" to "AIミックス",
+        "ai_playlist_title" to "AIプレイリストアシスタント",
+        "ai_playlist_prompt_hint" to "例：夜のドライブに合う落ち着いた曲…",
+        "ai_playlist_generate" to "生成",
+        "ai_playlist_regenerate" to "再ミックス",
+        "ai_playlist_save" to "リストを保存",
+        "ai_playlist_saved" to "「%1\$s」を作成しました",
+        "ai_playlist_empty_library" to "AIがおすすめを作成するには、まず曲を読み込んでください。",
+        "ai_playlist_no_matches" to "一致する曲が見つかりませんでした。",
+        "ai_preset_for_you" to "おすすめ",
+        "ai_preset_drive" to "ドライブ",
+        "ai_preset_chill" to "リラックス",
+        "ai_preset_energy" to "アップテンポ",
+        "ai_preset_discover" to "発掘",
+        "ai_preset_similar" to "似た曲",
+        "ai_playlist_name_label" to "プレイリスト名",
+        "drive_rewinding" to "早戻し中",
+        "drive_forwarding" to "早送り中",
+        "drive_hold_hint" to "タップで曲送り・長押しで早戻し/早送り"
     )
 
     // ------------------------------------------------------------------
@@ -893,7 +950,26 @@ object Strings {
         "copied_from_pc_one_ok" to "Song auf Handy kopiert",
         "copied_from_pc_fail" to "Song konnte nicht kopiert werden",
         "pc_source_phone" to "Handy",
-        "pc_source_pc" to "PC"
+        "pc_source_pc" to "PC",
+        "ai_playlist_btn" to "KI-Mix",
+        "ai_playlist_title" to "KI-Playlist-Assistent",
+        "ai_playlist_prompt_hint" to "Z. B. ruhige Musik für Nachtfahrten…",
+        "ai_playlist_generate" to "Erstellen",
+        "ai_playlist_regenerate" to "Neu mischen",
+        "ai_playlist_save" to "Speichern",
+        "ai_playlist_saved" to "Playlist „%1\$s“ erstellt",
+        "ai_playlist_empty_library" to "Lade zuerst Songs, damit die KI Playlists empfehlen kann.",
+        "ai_playlist_no_matches" to "Keine passenden Songs gefunden.",
+        "ai_preset_for_you" to "Für dich",
+        "ai_preset_drive" to "Auto-Fahrt",
+        "ai_preset_chill" to "Entspannt",
+        "ai_preset_energy" to "Energie",
+        "ai_preset_discover" to "Vergessen",
+        "ai_preset_similar" to "Ähnlich",
+        "ai_playlist_name_label" to "Playlist-Name",
+        "drive_rewinding" to "Zurückspulen",
+        "drive_forwarding" to "Vorspulen",
+        "drive_hold_hint" to "Tippen zum Wechseln · Gedrückt halten zum Spulen"
     )
 
     // ------------------------------------------------------------------
@@ -1112,7 +1188,26 @@ object Strings {
         "copied_from_pc_one_ok" to "Titre copié sur le téléphone",
         "copied_from_pc_fail" to "Impossible de copier le titre",
         "pc_source_phone" to "Tel",
-        "pc_source_pc" to "PC"
+        "pc_source_pc" to "PC",
+        "ai_playlist_btn" to "Mix IA",
+        "ai_playlist_title" to "Assistant IA de playlists",
+        "ai_playlist_prompt_hint" to "Ex : musique calme pour conduire la nuit…",
+        "ai_playlist_generate" to "Générer",
+        "ai_playlist_regenerate" to "Remixer",
+        "ai_playlist_save" to "Enregistrer",
+        "ai_playlist_saved" to "Playlist « %1\$s » créée",
+        "ai_playlist_empty_library" to "Ajoutez d'abord des titres pour que l'IA crée des playlists.",
+        "ai_playlist_no_matches" to "Aucun titre trouvé pour cette demande.",
+        "ai_preset_for_you" to "Pour vous",
+        "ai_preset_drive" to "Voiture",
+        "ai_preset_chill" to "Détente",
+        "ai_preset_energy" to "Énergie",
+        "ai_preset_discover" to "Oubliées",
+        "ai_preset_similar" to "Similaire",
+        "ai_playlist_name_label" to "Nom de la playlist",
+        "drive_rewinding" to "Retour rapide",
+        "drive_forwarding" to "Avance rapide",
+        "drive_hold_hint" to "Appuyer pour changer · Maintenir pour avancer ou reculer"
     )
 
     // ------------------------------------------------------------------
@@ -1331,7 +1426,26 @@ object Strings {
         "copied_from_pc_one_ok" to "곡을 휴대폰으로 복사했습니다",
         "copied_from_pc_fail" to "곡을 복사하지 못했습니다",
         "pc_source_phone" to "폰",
-        "pc_source_pc" to "PC"
+        "pc_source_pc" to "PC",
+        "ai_playlist_btn" to "AI 믹스",
+        "ai_playlist_title" to "AI 플레이리스트 도우미",
+        "ai_playlist_prompt_hint" to "예: 밤에 운전할 때 듣기 좋은 잔잔한 음악…",
+        "ai_playlist_generate" to "생성",
+        "ai_playlist_regenerate" to "다시 섞기",
+        "ai_playlist_save" to "저장",
+        "ai_playlist_saved" to "'%1\$s' 플레이리스트가 생성되었습니다",
+        "ai_playlist_empty_library" to "AI가 추천할 수 있도록 먼저 곡을 불러오세요.",
+        "ai_playlist_no_matches" to "일치하는 곡이 없습니다.",
+        "ai_preset_for_you" to "추천",
+        "ai_preset_drive" to "드라이브",
+        "ai_preset_chill" to "휴식",
+        "ai_preset_energy" to "에너지",
+        "ai_preset_discover" to "잊힌 곡",
+        "ai_preset_similar" to "비슷한 곡",
+        "ai_playlist_name_label" to "플레이리스트 이름",
+        "drive_rewinding" to "되감기",
+        "drive_forwarding" to "빨리 감기",
+        "drive_hold_hint" to "탭하여 곡 변경 · 길게 눌러 빨리 감기/되감기"
     )
 
     private val all: Map<String, Map<String, String>> = mapOf(

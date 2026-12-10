@@ -100,7 +100,9 @@ fun ArtistScreen(
     val allArtists by remember(repo) { repo.observeArtistsWithSongs() }.collectAsState(initial = emptyList())
     val allPlaylists by remember(repo) { repo.playlistsFlow() }.collectAsState(initial = emptyList())
     val rawSongs = remember(allArtists, artistName) {
-        allArtists.firstOrNull { it.name == artistName }?.songs ?: emptyList()
+        (allArtists.firstOrNull { it.name == artistName }
+            ?: allArtists.firstOrNull { it.name.equals(artistName, ignoreCase = true) })
+            ?.songs ?: emptyList()
     }
 
     var sortOrder by remember { mutableStateOf(Repository.SortOrder.TITLE) }

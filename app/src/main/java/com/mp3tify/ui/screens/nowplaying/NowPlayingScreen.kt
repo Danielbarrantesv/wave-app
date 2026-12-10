@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Description
@@ -104,7 +106,8 @@ fun NowPlayingScreen(
     onBack: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenLyrics: () -> Unit,
-    onOpenEqualizer: () -> Unit = {}
+    onOpenEqualizer: () -> Unit = {},
+    onOpenArtist: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by PlaybackController.state.collectAsState()
@@ -312,7 +315,13 @@ fun NowPlayingScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier
+                            .then(
+                                if (!isRemotePcTrack && current.displayArtist.isNotBlank()) {
+                                    Modifier.clickable { onOpenArtist(current.displayArtist) }
+                                } else Modifier
+                            )
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
                         Icon(
                             imageVector = if (isRemotePcTrack) Icons.Filled.Computer else Icons.Filled.PhoneAndroid,
@@ -324,11 +333,20 @@ fun NowPlayingScreen(
                         Text(
                             current.displayArtist,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.9f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
+                        if (!isRemotePcTrack && current.displayArtist.isNotBlank()) {
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     IconButton(

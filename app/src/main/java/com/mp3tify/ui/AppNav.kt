@@ -66,7 +66,8 @@ fun AppNav() {
         composable(Routes.SEARCH) {
             SearchScreen(
                 onBack = { nav.popBackStack() },
-                onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) }
+                onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) },
+                onOpenArtist = { name -> nav.navigate(Routes.artist(name)) }
             )
         }
         composable(Routes.SETTINGS) {
@@ -81,7 +82,8 @@ fun AppNav() {
                 onBack = { nav.popBackStack() },
                 onOpenQueue = { nav.navigate(Routes.QUEUE) },
                 onOpenLyrics = { nav.navigate(Routes.LYRICS) },
-                onOpenEqualizer = { nav.navigate(Routes.EQUALIZER) }
+                onOpenEqualizer = { nav.navigate(Routes.EQUALIZER) },
+                onOpenArtist = { name -> nav.navigate(Routes.artist(name)) }
             )
         }
         composable(Routes.QUEUE) {

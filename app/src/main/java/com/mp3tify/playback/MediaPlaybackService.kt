@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.view.KeyEvent
+import androidx.core.content.IntentCompat
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -56,7 +58,68 @@ class MediaPlaybackService : MediaSessionService() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return MediaSession.Builder(this, player).setSessionActivity(pi).build().also { mediaSession = it; addSession(it) }
+        val sessionCallback = object : MediaSession.Callback {
+            private var nextLongPressActive = false
+            private var prevLongPressActive = false
+
+            override fun onMediaButtonEvent(
+                session: MediaSession,
+                controllerInfo: MediaSession.ControllerInfo,
+                intent: Intent
+            ): Boolean {
+                val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                if (event != null) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            if (event.action == KeyEvent.ACTION_DOWN) {
+                                PlaybackController.seekBy(5000L)
+                            }
+                            return true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            if (event.action == KeyEvent.ACTION_DOWN) {
+                                PlaybackController.seekBy(-5000L)
+                            }
+                            return true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                            if (event.action == KeyEvent.ACTION_DOWN) {
+                                if (event.repeatCount > 0 || (event.flags and KeyEvent.FLAG_LONG_PRESS) != 0) {
+                                    nextLongPressActive = true
+                                    PlaybackController.seekBy(4000L)
+                                    return true
+                                } else {
+                                    nextLongPressActive = false
+                                }
+                            } else if (event.action == KeyEvent.ACTION_UP && nextLongPressActive) {
+                                nextLongPressActive = false
+                                return true
+                            }
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                            if (event.action == KeyEvent.ACTION_DOWN) {
+                                if (event.repeatCount > 0 || (event.flags and KeyEvent.FLAG_LONG_PRESS) != 0) {
+                                    prevLongPressActive = true
+                                    PlaybackController.seekBy(-4000L)
+                                    return true
+                                } else {
+                                    prevLongPressActive = false
+                                }
+                            } else if (event.action == KeyEvent.ACTION_UP && prevLongPressActive) {
+                                prevLongPressActive = false
+                                return true
+                            }
+                        }
+                    }
+                }
+                return super.onMediaButtonEvent(session, controllerInfo, intent)
+            }
+        }
+        return MediaSession.Builder(this, player)
+            .setSessionActivity(pi)
+            .setCallback(sessionCallback)
+            .build()
+            .also { mediaSession = it; addSession(it) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

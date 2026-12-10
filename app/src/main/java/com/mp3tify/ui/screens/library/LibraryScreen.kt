@@ -38,6 +38,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import com.mp3tify.ui.components.AiPlaylistAssistantDialog
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckBox
@@ -185,6 +187,7 @@ fun LibraryScreen(
     }
 
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var showAiPlaylistDialog by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
     // CRITICAL (v2.5.40): caché síncrona instantánea (sin parpadeo) para vista lista/cuadrícula.
     val libraryViewMode by Preferences.libraryViewModeState.collectAsState()
@@ -530,6 +533,17 @@ fun LibraryScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         IconButton(
+                                            onClick = { showAiPlaylistDialog = true },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.AutoAwesome,
+                                                contentDescription = t("ai_playlist_title"),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
                                             onClick = { showNewPlaylistDialog = true },
                                             modifier = Modifier.size(30.dp)
                                         ) {
@@ -661,13 +675,23 @@ fun LibraryScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f)
                             )
+                            TextButton(onClick = { showAiPlaylistDialog = true }) {
+                                Icon(
+                                    Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(t("ai_playlist_btn"))
+                            }
                             TextButton(onClick = { showNewPlaylistDialog = true }) {
                                 Icon(
                                     Icons.Filled.Add,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(t("create_list"))
                             }
                         }
@@ -1007,6 +1031,30 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showAiPlaylistDialog) {
+        val currentPlayingSong = songs.firstOrNull { it.id == currentSongId }
+        AiPlaylistAssistantDialog(
+            songs = songs,
+            currentSong = currentPlayingSong,
+            onDismiss = { showAiPlaylistDialog = false },
+            onPlayNow = { picked ->
+                if (picked.isNotEmpty()) {
+                    PlaybackController.setShuffle(false)
+                    PlaybackController.setQueue(picked, 0)
+                    onOpenNowPlaying()
+                }
+            },
+            onSavePlaylist = { name, ids ->
+                vm.createPlaylist(name, ids) { newId ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(I18n.tf("ai_playlist_saved", name))
+                    }
+                    if (newId > 0L) onOpenPlaylist(newId)
+                }
+            }
+        )
     }
 
     if (showNewPlaylistDialog) {
@@ -1752,7 +1800,7 @@ private fun EditSongInfoDialog(
  * Mostrar: portada (usa la primera canción con artUri, o fallback icono Person),
  * nombre del artista, conteo de canciones, y un botón de shuffle overlay.
  *
- * Tap en la card: reproduce todas las canciones del artista en orden.
+ * Tap en la card: abre la lista de canciones del artista.
  * Tap en el botón shuffle (esquina inferior derecha): reproduce aleatorio.
  */
 @Composable
