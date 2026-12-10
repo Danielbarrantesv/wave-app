@@ -1020,6 +1020,26 @@ object PlaybackController {
         return target
     }
 
+    fun seekBy(deltaMs: Long): Long {
+        val currentPos = if (PcRemoteClient.isRoutingActive()) {
+            _positionMs.value
+        } else {
+            player?.currentPosition?.takeIf { it >= 0L } ?: _positionMs.value
+        }
+        val dur = _state.value.durationMs.takeIf { it > 0L }
+            ?: player?.duration?.takeIf { it > 0L }
+            ?: 0L
+        val rawTarget = currentPos + deltaMs
+        val target = if (dur > 0L) {
+            val maxPos = if (deltaMs > 0L) (dur - 1000L).coerceAtLeast(0L) else dur
+            rawTarget.coerceIn(0L, maxPos)
+        } else {
+            rawTarget.coerceAtLeast(0L)
+        }
+        seekTo(target)
+        return target
+    }
+
     fun setShuffle(enabled: Boolean) {
         if (PcRemoteClient.isRoutingActive()) { PcRemoteClient.sendShuffle(); return }
         try {
