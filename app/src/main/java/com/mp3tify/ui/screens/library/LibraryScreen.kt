@@ -1,5 +1,10 @@
 package com.mp3tify.ui.screens.library
 
+import androidx.compose.foundation.shape.CircleShape
+import com.mp3tify.ai.DailyAiPlaylist
+import com.mp3tify.ai.PlaylistAiEngine
+import com.mp3tify.ui.LocalAppLanguage
+
 import android.content.Intent
 import android.content.res.Configuration
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -146,7 +151,9 @@ fun LibraryScreen(
     onOpenNowPlaying: () -> Unit,
     onOpenPlaylist: (Long) -> Unit,
     onOpenArtist: (String) -> Unit,
-    onOpenDriveMode: () -> Unit
+    onOpenDriveMode: () -> Unit,
+    onOpenAllSongs: () -> Unit = {},
+    onOpenRecommendation: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val vm = remember { LibraryViewModel() }
@@ -252,6 +259,16 @@ fun LibraryScreen(
     // por defecto. Tap en el header la expande/colapsa.
     // CRITICAL (v2.5.40): estado persistente abierto/cerrado con lectura instantánea (default true).
     val libraryExpanded by Preferences.allSongsExpandedState.collectAsState()
+    val appLang = LocalAppLanguage.current
+    val isSpanishUi = appLang == "es" || appLang.isBlank()
+    val dailyKey = remember { PlaylistAiEngine.currentDayKey() }
+    val dailyRecommendations = remember(songs, isSpanishUi, dailyKey) {
+        PlaylistAiEngine.buildDailyRecommendations(
+            library = songs,
+            spanishUi = isSpanishUi,
+            dayKey = dailyKey
+        )
+    }
 
     fun onImportDone(result: Repository.ImportResult?) {
         scope.launch {
@@ -614,6 +631,7 @@ fun LibraryScreen(
                     LibraryHeaderRow(
                         songs = songs,
                         expanded = libraryExpanded,
+                        onOpenAllSongs = onOpenAllSongs,
                         onToggleExpanded = {
                             scope.launch { Preferences.setAllSongsExpanded(!libraryExpanded) }
                         },
@@ -765,6 +783,54 @@ fun LibraryScreen(
                                     artist = artist,
                                     isPlaying = currentArtist != null && currentArtist == artist.name,
                                     onClick = { onOpenArtist(artist.name) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ===== Sección Recomendaciones diarias con IA (debajo de Artistas) =====
+                if (dailyRecommendations.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                t("recommendations_section"),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    t("recommendations_daily_badge"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(dailyRecommendations, key = { "rec_${it.id}" }) { rec ->
+                                RecommendationCard(
+                                    recommendation = rec,
+                                    onClick = { onOpenRecommendation(rec.id) }
                                 )
                             }
                         }
@@ -1243,6 +1309,7 @@ private fun SelectionBanner(
 private fun LibraryHeaderRow(
     songs: List<Song>,
     expanded: Boolean,
+    onOpenAllSongs: () -> Unit = {},
     onToggleExpanded: () -> Unit,
     onPlayAll: () -> Unit,
     onShuffleAll: () -> Unit,
@@ -1260,7 +1327,7 @@ private fun LibraryHeaderRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clickable { onToggleExpanded() }
+            .clickable { onOpenAllSongs() }
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -1364,12 +1431,17 @@ private fun LibraryHeaderRow(
                 }
             }
 
-            // Chevron DER (indica expandible)
-            Icon(
-                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Chevron DER (expande/colapsa la lista debajo; el clic en la tarjeta abre la playlist completa)
+            IconButton(
+                onClick = onToggleExpanded,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -1882,7 +1954,6 @@ private fun ArtistCard(
     }
 }
 
-
 // CRITICAL (v2.5.32): enum para toggle vista lista/cuadrícula
 enum class ViewMode { LIST, GRID }
 
@@ -1951,8 +2022,6 @@ private fun SongGridCard(
         )
     }
 }
-
-
 
 @Composable
 private fun PcLibrarySection(
@@ -2243,5 +2312,67 @@ private fun PcSongOptionsDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecommendationCard(
+    recommendation: DailyAiPlaylist,
+    onClick: () -> Unit,
+    cardSize: Dp = 120.dp
+) {
+    Column(
+        modifier = Modifier
+            .width(cardSize)
+            .clickable { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(cardSize)
+            ) {
+                CollageCover(
+                    songs = recommendation.songs,
+                    seed = recommendation.id.hashCode().toLong(),
+                    size = cardSize
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .background(Color.Black.copy(alpha = 0.65f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            recommendation.title,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            tf("songs_count", recommendation.songs.size),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

@@ -1,5 +1,9 @@
 package com.mp3tify.ui
 
+import android.net.Uri
+import com.mp3tify.ui.screens.playlist.AllSongsScreen
+import com.mp3tify.ui.screens.playlist.RecommendationScreen
+
 import android.util.Base64
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
@@ -28,6 +32,10 @@ object Routes {
     const val EQUALIZER = "equalizer"
     const val DRIVE = "drive"
     const val PLAYLIST = "playlist/{playlistId}"
+    const val ALL_SONGS = "all_songs"
+    const val RECOMMENDATION = "recommendation/{recId}"
+    fun recommendation(recId: String) = "recommendation/${Uri.encode(recId)}"
+    fun decodeRecommendation(arg: String): String = Uri.decode(arg)
 
     const val ARTIST = "artist/{artistArg}"
 
@@ -60,7 +68,9 @@ fun AppNav() {
                 onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) },
                 onOpenPlaylist = { id -> nav.navigate(Routes.playlist(id)) },
                 onOpenArtist = { name -> nav.navigate(Routes.artist(name)) },
-                onOpenDriveMode = { nav.navigate(Routes.DRIVE) }
+                onOpenDriveMode = { nav.navigate(Routes.DRIVE) },
+                onOpenAllSongs = { nav.navigate(Routes.ALL_SONGS) },
+                onOpenRecommendation = { id -> nav.navigate(Routes.recommendation(id)) }
             )
         }
         composable(Routes.SEARCH) {
@@ -105,6 +115,23 @@ fun AppNav() {
             val playlistId = backStackEntry.arguments?.getLong("playlistId") ?: 0L
             PlaylistScreen(
                 playlistId = playlistId,
+                onBack = { nav.popBackStack() },
+                onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) }
+            )
+        }
+        composable(Routes.ALL_SONGS) {
+            AllSongsScreen(
+                onBack = { nav.popBackStack() },
+                onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) }
+            )
+        }
+        composable(
+            route = Routes.RECOMMENDATION,
+            arguments = listOf(navArgument("recId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val encoded = backStackEntry.arguments?.getString("recId") ?: ""
+            RecommendationScreen(
+                recId = Routes.decodeRecommendation(encoded),
                 onBack = { nav.popBackStack() },
                 onOpenNowPlaying = { nav.navigate(Routes.NOW_PLAYING) }
             )

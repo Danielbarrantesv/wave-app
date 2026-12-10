@@ -255,7 +255,11 @@ object Strings {
         "ai_playlist_name_label" to "Nombre de la lista",
         "drive_rewinding" to "Retrocediendo",
         "drive_forwarding" to "Adelantando",
-        "drive_hold_hint" to "Toca para cambiar · Mantén presionado para adelantar o retroceder"
+        "drive_hold_hint" to "Toca para cambiar · Mantén presionado para adelantar o retroceder",
+        "recommendations_section" to "Recomendaciones",
+        "recommendations_daily_badge" to "IA · Hoy",
+        "recommendations_empty" to "Carga al menos 3 canciones para ver recomendaciones diarias",
+        "sort_recommended" to "Orden IA"
     )
 
     // ------------------------------------------------------------------
@@ -493,7 +497,11 @@ object Strings {
         "ai_playlist_name_label" to "Playlist name",
         "drive_rewinding" to "Rewinding",
         "drive_forwarding" to "Fast-forwarding",
-        "drive_hold_hint" to "Tap to skip · Hold to rewind or fast-forward"
+        "drive_hold_hint" to "Tap to skip · Hold to rewind or fast-forward",
+        "recommendations_section" to "Recommendations",
+        "recommendations_daily_badge" to "AI · Today",
+        "recommendations_empty" to "Add at least 3 songs to see daily recommendations",
+        "sort_recommended" to "AI Order"
     )
 
     // ------------------------------------------------------------------
@@ -731,7 +739,11 @@ object Strings {
         "ai_playlist_name_label" to "プレイリスト名",
         "drive_rewinding" to "早戻し中",
         "drive_forwarding" to "早送り中",
-        "drive_hold_hint" to "タップで曲送り・長押しで早戻し/早送り"
+        "drive_hold_hint" to "タップで曲送り・長押しで早戻し/早送り",
+        "recommendations_section" to "おすすめ",
+        "recommendations_daily_badge" to "AI・今日",
+        "recommendations_empty" to "おすすめを表示するには3曲以上追加してください",
+        "sort_recommended" to "AI順"
     )
 
     // ------------------------------------------------------------------
@@ -969,7 +981,11 @@ object Strings {
         "ai_playlist_name_label" to "Playlist-Name",
         "drive_rewinding" to "Zurückspulen",
         "drive_forwarding" to "Vorspulen",
-        "drive_hold_hint" to "Tippen zum Wechseln · Gedrückt halten zum Spulen"
+        "drive_hold_hint" to "Tippen zum Wechseln · Gedrückt halten zum Spulen",
+        "recommendations_section" to "Empfehlungen",
+        "recommendations_daily_badge" to "KI · Heute",
+        "recommendations_empty" to "Mindestens 3 Titel laden für tägliche Empfehlungen",
+        "sort_recommended" to "KI-Reihenfolge"
     )
 
     // ------------------------------------------------------------------
@@ -1207,7 +1223,11 @@ object Strings {
         "ai_playlist_name_label" to "Nom de la playlist",
         "drive_rewinding" to "Retour rapide",
         "drive_forwarding" to "Avance rapide",
-        "drive_hold_hint" to "Appuyer pour changer · Maintenir pour avancer ou reculer"
+        "drive_hold_hint" to "Appuyer pour changer · Maintenir pour avancer ou reculer",
+        "recommendations_section" to "Recommandations",
+        "recommendations_daily_badge" to "IA · Aujourd'hui",
+        "recommendations_empty" to "Ajoutez au moins 3 titres pour les recommandations du jour",
+        "sort_recommended" to "Ordre IA"
     )
 
     // ------------------------------------------------------------------
@@ -1445,7 +1465,11 @@ object Strings {
         "ai_playlist_name_label" to "플레이리스트 이름",
         "drive_rewinding" to "되감기",
         "drive_forwarding" to "빨리 감기",
-        "drive_hold_hint" to "탭하여 곡 변경 · 길게 눌러 빨리 감기/되감기"
+        "drive_hold_hint" to "탭하여 곡 변경 · 길게 눌러 빨리 감기/되감기",
+        "recommendations_section" to "추천",
+        "recommendations_daily_badge" to "AI · 오늘",
+        "recommendations_empty" to "일일 추천을 보려면 3곡 이상 추가하세요",
+        "sort_recommended" to "AI 순서"
     )
 
     private val all: Map<String, Map<String, String>> = mapOf(

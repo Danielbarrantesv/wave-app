@@ -4,6 +4,7 @@ import com.mp3tify.data.model.Song
 import com.mp3tify.data.model.displayArtist
 import com.mp3tify.data.model.displayTitle
 import java.text.Normalizer
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -21,6 +22,13 @@ data class AiPlaylistProposal(
     val explanation: String,
     val songs: List<Song>,
     val highlights: List<String>
+)
+
+data class DailyAiPlaylist(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val songs: List<Song>
 )
 
 object PlaylistAiEngine {
@@ -83,6 +91,97 @@ object PlaylistAiEngine {
             .split(Regex("[^a-z0-9&+]+"))
             .filter { it.length >= 2 && !STOPWORDS.contains(it) }
 
+    fun currentDayKey(): Long {
+        val cal = Calendar.getInstance()
+        return cal.get(Calendar.YEAR) * 1000L + cal.get(Calendar.DAY_OF_YEAR)
+    }
+
+    fun buildDailyRecommendations(
+        library: List<Song>,
+        spanishUi: Boolean = true,
+        dayKey: Long = currentDayKey()
+    ): List<DailyAiPlaylist> {
+        if (library.size < 3) return emptyList()
+
+        val targetCount = library.size.coerceAtMost(20)
+        val slots = listOf(
+            Triple("daily_for_you", AiPreset.FOR_YOU, if (spanishUi) "Mix del día" else "Daily Mix"),
+            Triple("daily_drive", AiPreset.DRIVE, if (spanishUi) "Ruta de hoy" else "Daily Drive"),
+            Triple("daily_energy", AiPreset.ENERGY, if (spanishUi) "Pulso del día" else "Daily Energy"),
+            Triple("daily_chill", AiPreset.CHILL, if (spanishUi) "Calma nocturna" else "Evening Chill"),
+            Triple("daily_discover", AiPreset.DISCOVER, if (spanishUi) "Redescubrir" else "Rediscover")
+        )
+
+        val results = mutableListOf<DailyAiPlaylist>()
+        val seenSequences = mutableSetOf<List<Long>>()
+
+        slots.forEachIndexed { idx, (id, preset, title) ->
+            val proposal = recommend(
+                library = library,
+                prompt = "",
+                preset = preset,
+                desiredCount = targetCount,
+                variationSeed = dayKey * 1009L + (idx + 1) * 97L,
+                spanishUi = spanishUi
+            )
+            val seq = proposal.songs.map { it.id }
+            if (proposal.songs.size >= 3 && (seenSequences.add(seq) || results.size < 2)) {
+                results.add(
+                    DailyAiPlaylist(
+                        id = id,
+                        title = title,
+                        subtitle = proposal.explanation,
+                        songs = proposal.songs
+                    )
+                )
+            }
+        }
+
+        val candidates = library.filter { it.durationMs == 0L || it.durationMs >= 30_000L }
+            .ifEmpty { library }
+        val eligibleArtists = candidates
+            .filter { it.displayArtist != "Artista desconocido" }
+            .groupBy { it.displayArtist }
+            .entries
+            .filter { it.value.size >= 3 }
+            .sortedWith(compareByDescending<Map.Entry<String, List<Song>>> { it.value.size }.thenBy { it.key })
+            .take(8)
+
+        if (eligibleArtists.isNotEmpty()) {
+            val pickIdx = (((dayKey % eligibleArtists.size) + eligibleArtists.size) % eligibleArtists.size).toInt()
+            val chosenArtist = eligibleArtists[pickIdx]
+            val rng = Random(dayKey * 313L + chosenArtist.key.hashCode())
+            val artistSongs = chosenArtist.value
+                .sortedWith(compareByDescending<Song> { it.isFavorite }.thenByDescending { it.lastPlayedAt }.thenBy { rng.nextInt() })
+                .take(25)
+            if (artistSongs.size >= 3) {
+                val artistTitle = if (spanishUi) "Especial · ${chosenArtist.key}" else "Spotlight · ${chosenArtist.key}"
+                val artistSub = if (spanishUi) {
+                    "${artistSongs.size} canciones seleccionadas hoy de ${chosenArtist.key}"
+                } else {
+                    "${artistSongs.size} tracks picked today from ${chosenArtist.key}"
+                }
+                results.add(
+                    DailyAiPlaylist(
+                        id = "daily_artist",
+                        title = artistTitle,
+                        subtitle = artistSub,
+                        songs = artistSongs
+                    )
+                )
+            }
+        }
+
+        return results
+    }
+
+    fun findDailyRecommendation(
+        library: List<Song>,
+        id: String,
+        spanishUi: Boolean = true,
+        dayKey: Long = currentDayKey()
+    ): DailyAiPlaylist? = buildDailyRecommendations(library, spanishUi, dayKey).firstOrNull { it.id == id }
+
     fun recommend(
         library: List<Song>,
         prompt: String,
@@ -120,6 +219,9 @@ object PlaylistAiEngine {
                 "70" -> 1970
                 "80" -> 1980
                 "90" -> 1990
+                "00" -> 2000
+                "10" -> 2010
+                "20" -> 2020
                 else -> d.toIntOrNull()
             }
         }
@@ -128,119 +230,102 @@ object PlaylistAiEngine {
         val wantsEnergy = preset == AiPreset.ENERGY || tokens.any { t -> ENERGY_KEYWORDS.any { t.startsWith(it) || it.startsWith(t) } }
         val wantsDrive = preset == AiPreset.DRIVE || tokens.any { t -> DRIVE_KEYWORDS.any { t.startsWith(it) || it.startsWith(t) } }
         val wantsDiscover = preset == AiPreset.DISCOVER || tokens.any { t -> DISCOVER_KEYWORDS.any { t.startsWith(it) || it.startsWith(t) } }
-        val wantsRetro = tokens.any { t -> RETRO_KEYWORDS.any { t.startsWith(it) || it.startsWith(t) } } || targetDecadeStart != null
+        val wantsRetro = tokens.any { t -> RETRO_KEYWORDS.any { t.startsWith(it) || it.startsWith(t) } }
         val wantsFavorites = tokens.any { t -> FAVORITES_KEYWORDS.any { t.startsWith(it) || it.startsWith(t) } }
-        val wantsSimilar = preset == AiPreset.SIMILAR || (seedSong != null && tokens.any { t -> SIMILAR_KEYWORDS.any { t.startsWith(it) } })
+        val wantsSimilar = preset == AiPreset.SIMILAR || tokens.any { t -> SIMILAR_KEYWORDS.any { t.startsWith(it) || it.startsWith(t) } }
 
-        val favArtistCounts = mutableMapOf<String, Int>()
-        val favGenreCounts = mutableMapOf<String, Int>()
-        val recentArtistCounts = mutableMapOf<String, Int>()
-        val recentGenreCounts = mutableMapOf<String, Int>()
+        val favArtistCounts = candidates.filter { it.isFavorite }
+            .groupingBy { norm(it.artist) }.eachCount()
+        val favGenreCounts = candidates.filter { it.isFavorite && !it.genre.isNullOrBlank() }
+            .groupingBy { norm(it.genre) }.eachCount()
+        val recentArtistCounts = candidates.filter { it.lastPlayedAt > 0L }
+            .sortedByDescending { it.lastPlayedAt }.take(30)
+            .groupingBy { norm(it.artist) }.eachCount()
+        val recentGenreCounts = candidates.filter { it.lastPlayedAt > 0L && !it.genre.isNullOrBlank() }
+            .sortedByDescending { it.lastPlayedAt }.take(30)
+            .groupingBy { norm(it.genre) }.eachCount()
 
-        val nowSec = System.currentTimeMillis() / 1000L
-        for (s in candidates) {
-            val a = norm(s.artist).takeIf { it.isNotBlank() && it != "<unknown>" }
-            val g = norm(s.genre).takeIf { it.isNotBlank() }
-            if (s.isFavorite) {
-                if (a != null) favArtistCounts[a] = (favArtistCounts[a] ?: 0) + 1
-                if (g != null) favGenreCounts[g] = (favGenreCounts[g] ?: 0) + 1
-            }
-            if (s.lastPlayedAt > 0L) {
-                if (a != null) recentArtistCounts[a] = (recentArtistCounts[a] ?: 0) + 1
-                if (g != null) recentGenreCounts[g] = (recentGenreCounts[g] ?: 0) + 1
-            }
+        val allArtistNames = candidates.mapNotNull { it.artist?.trim()?.takeIf { a -> a.isNotBlank() && a != "<unknown>" } }
+            .map { norm(it) }
+            .filter { it.length >= 3 }
+            .distinct()
+        val explicitArtists = if (normalizedPrompt.isNotBlank()) {
+            allArtistNames.filter { normalizedPrompt.contains(it) }.toSet()
+        } else {
+            emptySet()
         }
 
-        val explicitArtists = candidates
-            .map { norm(it.artist) }
-            .filter { it.length >= 2 && it != "<unknown>" }
-            .distinct()
-            .filter { art ->
-                normalizedPrompt.contains(art) || tokens.any { tok -> tok.length >= 3 && art.contains(tok) }
-            }
-            .toSet()
-
-        val explicitGenres = candidates
-            .map { norm(it.genre) }
-            .filter { it.length >= 2 }
-            .distinct()
-            .filter { gen ->
-                normalizedPrompt.contains(gen) || tokens.any { tok -> tok.length >= 3 && gen.contains(tok) }
-            }
-            .toSet()
-
-        val seedArtist = seedSong?.let { norm(it.artist) }.orEmpty()
-        val seedGenre = seedSong?.let { norm(it.genre) }.orEmpty()
-        val seedAlbum = seedSong?.let { norm(it.album) }.orEmpty()
-        val seedYear = seedSong?.year ?: 0
-        val seedDuration = seedSong?.durationMs ?: 0L
-
         val rng = Random(variationSeed)
-        val maxRecentTs = candidates.maxOfOrNull { it.lastPlayedAt }?.coerceAtLeast(1L) ?: 1L
+        val nowSec = System.currentTimeMillis() / 1000L
+        val seedArtist = norm(seedSong?.artist)
+        val seedGenre = norm(seedSong?.genre)
+        val seedAlbum = norm(seedSong?.album)
+        val seedTokens = if (seedSong != null) tokenize("${seedSong.displayTitle} ${seedSong.album ?: ""} ${seedSong.genre ?: ""}").toSet() else emptySet()
 
         val scored = candidates.map { song ->
             val a = norm(song.artist)
-            val g = norm(song.genre)
             val al = norm(song.album)
-            val ti = norm(song.title ?: song.fileName)
-            val blob = "$ti $a $al $g"
-
+            val g = norm(song.genre)
+            val ti = norm(song.displayTitle)
+            val meta = "$a $al $g $ti"
             var score = 0.0
 
-            if (explicitArtists.contains(a)) score += 45.0
-            if (explicitGenres.contains(g)) score += 34.0
+            if (a in explicitArtists) score += 60.0
             for (tok in tokens) {
-                if (tok.length < 2) continue
-                if (a.contains(tok)) score += 18.0
-                if (g.contains(tok)) score += 16.0
-                if (al.contains(tok)) score += 10.0
-                if (ti.contains(tok)) score += 12.0
+                if (tok.length < 3) continue
+                if (a.contains(tok)) score += 26.0
+                if (g.contains(tok)) score += 24.0
+                if (al.contains(tok)) score += 16.0
+                if (ti.contains(tok)) score += 14.0
             }
 
-            if (wantsSimilar && seedSong != null) {
-                if (song.id == seedSong.id) score += 28.0
-                if (seedArtist.isNotBlank() && a == seedArtist) score += 36.0
-                if (seedGenre.isNotBlank() && g == seedGenre) score += 28.0
-                if (seedAlbum.isNotBlank() && al == seedAlbum) score += 14.0
-                if (seedYear > 0 && song.year != null && abs(song.year - seedYear) <= 5) score += 8.0
-                if (seedDuration > 0L && song.durationMs > 0L && abs(song.durationMs - seedDuration) <= 45_000L) score += 5.0
+            if (targetDecadeStart != null && song.year != null && song.year > 1900) {
+                if (song.year in targetDecadeStart..(targetDecadeStart + 9)) {
+                    score += 36.0
+                } else {
+                    val dist = abs(song.year - (targetDecadeStart + 5))
+                    score -= (dist * 0.6).coerceAtMost(18.0)
+                }
             }
 
             if (wantsChill) {
-                if (CHILL_KEYWORDS.any { blob.contains(it) }) score += 24.0
-                if (ENERGY_KEYWORDS.any { g.contains(it) } && !g.contains("pop")) score -= 8.0
+                if (CHILL_KEYWORDS.any { meta.contains(it) }) score += 22.0
+                if (ENERGY_KEYWORDS.any { meta.contains(it) }) score -= 10.0
                 if (song.durationMs in 190_000L..420_000L) score += 6.0
             }
             if (wantsEnergy) {
-                if (ENERGY_KEYWORDS.any { blob.contains(it) }) score += 24.0
-                if (song.durationMs in 140_000L..270_000L) score += 6.0
+                if (ENERGY_KEYWORDS.any { meta.contains(it) }) score += 22.0
+                if (CHILL_KEYWORDS.any { meta.contains(it) }) score -= 8.0
+                if (song.durationMs in 140_000L..260_000L) score += 5.0
             }
             if (wantsDrive) {
-                if (song.durationMs in 150_000L..340_000L) score += 8.0
-                if (song.isFavorite) score += 8.0
+                if (song.durationMs in 160_000L..320_000L) score += 9.0
+                if (song.isFavorite) score += 9.0
                 if (song.lastPlayedAt > 0L) score += 6.0
-                if (ENERGY_KEYWORDS.any { blob.contains(it) } || g.contains("pop") || g.contains("rock")) score += 8.0
             }
             if (wantsDiscover) {
-                score += if (song.lastPlayedAt == 0L) 26.0 else 10.0 * (1.0 - (song.lastPlayedAt.toDouble() / maxRecentTs.toDouble()))
-                if ((favArtistCounts[a] ?: 0) > 0 || (favGenreCounts[g] ?: 0) > 0) score += 12.0
+                score += if (song.lastPlayedAt == 0L) 24.0 else -8.0
+                if (song.isFavorite) score -= 4.0
             }
             if (wantsRetro) {
-                val yr = song.year ?: 0
-                if (targetDecadeStart != null && yr in targetDecadeStart..(targetDecadeStart + 9)) {
-                    score += 38.0
-                } else if (yr in 1950..2012) {
-                    score += 18.0
-                }
-                if (RETRO_KEYWORDS.any { blob.contains(it) }) score += 12.0
+                if (song.year != null && song.year in 1950..2005) score += 24.0
+                if (RETRO_KEYWORDS.any { meta.contains(it) }) score += 12.0
             }
             if (wantsFavorites && song.isFavorite) {
-                score += 32.0
+                score += 28.0
+            }
+            if (wantsSimilar && seedSong != null) {
+                if (song.id == seedSong.id) score += 35.0
+                if (seedArtist.isNotBlank() && a == seedArtist) score += 32.0
+                if (seedGenre.isNotBlank() && g == seedGenre) score += 22.0
+                if (seedAlbum.isNotBlank() && al == seedAlbum) score += 14.0
+                if (seedTokens.any { it in meta }) score += 10.0
+                if (seedSong.year != null && song.year != null && abs(seedSong.year - song.year) <= 5) score += 8.0
             }
 
-            val favArtBoost = ((favArtistCounts[a] ?: 0).coerceAtMost(4)) * 3.5
-            val favGenBoost = ((favGenreCounts[g] ?: 0).coerceAtMost(6)) * 2.2
-            val recArtBoost = ((recentArtistCounts[a] ?: 0).coerceAtMost(4)) * 2.5
+            val favArtBoost = ((favArtistCounts[a] ?: 0).coerceAtMost(6)) * 2.4
+            val favGenBoost = ((favGenreCounts[g] ?: 0).coerceAtMost(8)) * 2.0
+            val recArtBoost = ((recentArtistCounts[a] ?: 0).coerceAtMost(5)) * 2.0
             val recGenBoost = ((recentGenreCounts[g] ?: 0).coerceAtMost(6)) * 1.6
             score += favArtBoost + favGenBoost + recArtBoost + recGenBoost
             if (song.isFavorite && !wantsDiscover) score += 6.0
